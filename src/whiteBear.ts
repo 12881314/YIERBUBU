@@ -1,0 +1,384 @@
+import { aKey, drawKeyboard, keyboardCenterX, keyPoint, type KeyPlacement } from './keyboard';
+
+export const scene = { width: 600, height: 500 };
+
+const ink = '#48241c';
+const fur = '#fffefd';
+const blush = '#ffc2bb';
+const outlineWidth = 3.6;
+const bearToScene = new DOMMatrix()
+  .translate(keyboardCenterX - 7, 318)
+  .scale(2)
+  .translate(-120, -150);
+const sceneToBear = bearToScene.inverse();
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+export interface PawMotion {
+  aim: Point;
+  swing: number;
+  pressDepth: number;
+}
+
+interface PawPose {
+  palm: Point;
+  shoulder: Point;
+  outerControl: Point;
+  armpit: Point;
+  innerShoulder?: Point;
+  innerControl: Point;
+  chest: Point;
+  reach: number;
+  angle: number;
+  palmRadius: number;
+  palmTangent: number;
+  pressDepth: number;
+  headTurn: number;
+  headDip: number;
+  forwardReach: number;
+}
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const mix = (from: number, to: number, weight: number) => from + (to - from) * weight;
+const mixPoint = (from: Point, to: Point, weight: number): Point => ({
+  x: mix(from.x, to.x, weight), y: mix(from.y, to.y, weight),
+});
+const offset = (point: Point, direction: Point, length: number): Point => ({
+  x: point.x + direction.x * length, y: point.y + direction.y * length,
+});
+
+function smoothStep(value: number): number {
+  const t = clamp(value, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+// 脸沿用站姿 GIF 的宽下巴和轻微不对称的两侧，五官和轮廓共用一组坐标。
+const head = new Path2D(`
+  M 49 111 C 46 91 49 72 58 57
+  C 70 36 92 26 117 26
+  C 148 25 170 35 183 55
+  C 194 71 199 92 195 113
+  C 192 129 184 140 169 145
+  C 155 150 132 151 111 151
+  C 90 151 69 149 57 142
+  C 47 137 44 125 49 111 Z
+`);
+const collar = new Path2D(`
+  M 74 145 Q 118 157 167 145 Q 154 154 126 156
+  C 130 161 127 168 121 168 C 117 168 114 165 113 162
+  C 111 168 105 170 102 165 Q 99 161 102 156 Q 83 153 74 145 Z
+`);
+const smile = new Path2D(`
+  M 103 113 C 104 117 109 117 111 113 C 113 117 118 117 119 113
+`);
+
+function oval(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radiusX: number,
+  radiusY: number,
+  tilt = 0,
+): void {
+  ctx.beginPath();
+  ctx.ellipse(x, y, radiusX, radiusY, tilt, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawHead(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, bothExtended: number, neckLift: number): void {
+  const rightReach = right?.reach ?? 0;
+  const rightTurn = rightReach * (right?.headTurn ?? 0);
+  const rightDip = rightReach * mix(0.22, 0.78, right?.headDip ?? 0);
+  const rightPress = right?.pressDepth ?? 0;
+  const leftTurn = left.reach * (1 - 0.48 * rightReach);
+  const leftPress = left.pressDepth * (1 - 0.48 * rightReach);
+  const dip = Math.max(left.reach, rightDip);
+  const headDrop = Math.max(3 * left.reach, rightReach * mix(0.7, 5.8, right?.headDip ?? 0));
+  const rightForward = right?.forwardReach ?? 0;
+  const lean = 4 * Math.max(left.forwardReach, rightForward) + 2 * Math.min(left.forwardReach, rightForward);
+  const pressDrop = 1.5 * Math.max(left.pressDepth, 0.53 * rightPress);
+  // 双爪伸出时由躯干撑高颈部。触键时头仍然会跟着按键深度轻点。
+  const pairedNod = 1 + 1.4 * Math.max(left.forwardReach, rightForward) + 0.8 * Math.max(left.pressDepth, rightPress);
+  const drop = mix(headDrop + lean + pressDrop, pairedNod, bothExtended) - neckLift;
+  ctx.save();
+  // 右爪敲近键时只轻点头，越往外够才略微侧转，颈部仍贴着身体。
+  ctx.translate(120 - 10 * leftTurn + 3.5 * rightTurn, 145 + drop);
+  ctx.rotate(-0.035 * leftTurn - 0.018 * leftPress + 0.021 * rightTurn + 0.005 * rightPress * (right?.headTurn ?? 0));
+  ctx.translate(-120, -145);
+
+  ctx.fillStyle = ink;
+  oval(ctx, 67, 41, 15.2, 15.8, -0.32);
+
+  ctx.fillStyle = fur;
+  ctx.fill(head);
+  ctx.save();
+  ctx.clip(head);
+  ctx.fillStyle = blush;
+  oval(ctx, 56.5, 128, 14.2, 14.8, -0.19);
+  oval(ctx, 155.5, 130.5, 14.7, 14.6);
+  ctx.restore();
+  ctx.stroke(head);
+
+  // 近耳盖住一点头顶，和后方被挡住的耳根形成前后关系。
+  ctx.fillStyle = ink;
+  oval(ctx, 173, 40, 16.6, 16.1, 0.35);
+  ctx.translate(-2 * leftTurn + 1.2 * rightTurn, 2.5 * dip);
+  oval(ctx, 84.5, 108.5, 6.9, 7.2);
+  oval(ctx, 137.5, 109.5, 7.1, 7.2);
+  ctx.lineWidth = 2.9;
+  ctx.stroke(smile);
+  ctx.restore();
+}
+
+function drawTorso(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, neckLift: number): void {
+  const { armpit } = left;
+  const edge = new Path2D();
+  edge.moveTo(armpit.x, armpit.y);
+  edge.bezierCurveTo(armpit.x - 1, armpit.y + 7, 75, 196, 80, 201);
+  edge.lineTo(148, 201);
+  if (right) {
+    const x = 240 - right.armpit.x;
+    const y = right.armpit.y;
+    edge.bezierCurveTo(165, 196, x + 1, y + 7, x, y);
+  } else {
+    // 右爪没抬起时沿用坐姿原有的身侧轮廓。
+    const rest = 1 - left.reach;
+    edge.bezierCurveTo(155, 191, 158 - 8 * rest, 177 + 9 * rest, 158 - 11 * rest, 164 + 16 * rest);
+    edge.bezierCurveTo(164 - 12 * rest, 172 + 15 * rest, 177 - 6 * rest, 171 + 16 * rest, 179 - 8 * rest, 163 + 14 * rest);
+    edge.bezierCurveTo(182 - 10 * rest, 155 + 10 * rest, 173 - 6 * rest, 148 + 2 * rest, 157, 145);
+  }
+
+  // 胸腹顶部与前爪相接的边缘藏在角色内部，只填色。
+  const torso = new Path2D(edge);
+  if (right) torso.bezierCurveTo(238 - right.armpit.x, right.armpit.y - 5, 162, 153 - neckLift, 157, 145 - neckLift);
+  torso.bezierCurveTo(134, 139 - neckLift, 104, 139 - neckLift, 82, 145 - neckLift);
+  torso.bezierCurveTo(78, 153 - neckLift, armpit.x + 2, armpit.y - 5, armpit.x, armpit.y);
+  ctx.fill(torso);
+  ctx.stroke(edge);
+}
+
+const palmRadius = 11.5;
+const crossover = 0.5;
+const aRestPoint = sceneToBear.transformPoint(keyPoint(aKey, 0));
+
+function poseLongReach(pose: PawPose, keyY: number, bothExtended: number): PawPose {
+  // 够到前排时，胸侧和肩线一起向键面靠近，手臂只用一条连续的轮廓。
+  const amount = smoothStep((keyY - 193) / 5) * smoothStep((pose.palm.y - 160) / 25);
+  if (!amount) return pose;
+
+  const { palm } = pose;
+  const root = { x: 77 + clamp((palm.x - 63) * 0.18, -6, 11), y: 160 };
+  const span = Math.hypot(palm.x - root.x, Math.max(8, palm.y - root.y));
+  const angle = Math.atan2(root.x - palm.x, Math.max(8, palm.y - root.y));
+  const across = { x: Math.cos(angle), y: Math.sin(angle) };
+  const along = { x: -across.y, y: across.x };
+  const shoulder = { x: root.x - 10, y: 150 - 4 * bothExtended };
+  const armpit = { x: root.x + 12 * across.x, y: 168 + 2 * Math.max(0, across.y) };
+  const shoulderGuide = offset(offset(root, across, -14), along, Math.min(12, span * 0.29));
+  shoulderGuide.y = Math.max(shoulder.y + 9, shoulderGuide.y + 4);
+
+  return {
+    ...pose,
+    shoulder: mixPoint(pose.shoulder, shoulder, amount),
+    outerControl: mixPoint(pose.outerControl, shoulderGuide, amount),
+    armpit: mixPoint(pose.armpit, armpit, amount),
+    innerControl: mixPoint(pose.innerControl, offset(armpit, along, Math.min(12, span * 0.28)), amount),
+    angle: mix(pose.angle, angle, amount),
+    palmRadius: pose.palmRadius + 1.2 * amount,
+    palmTangent: mix(pose.palmTangent, clamp(span * 0.3, 6, 13), amount),
+    forwardReach: amount,
+  };
+}
+
+function poseCenterReach(pose: PawPose, keyX: number, keyY: number, bothExtended: number): PawPose {
+  const amount = smoothStep((keyX - 85) / 12) * smoothStep((keyY - 190) / 4) * smoothStep((pose.reach - 0.2) / 0.45);
+  if (!amount) return pose;
+
+  // 往键盘中间伸时，肩线和爪尖用同一个方向，内侧轮廓独立于躯干侧边。
+  const { palm, palmRadius: radius } = pose;
+  const root = {
+    // 双爪同时够中间的键时，肩位略向两侧打开，胸口仍露在两条手臂之间。
+    x: 82 + clamp((palm.x - 82) * 0.65, 0, 25) - 12 * bothExtended,
+    y: Math.min(148 - 3.5 * bothExtended, palm.y - 10),
+  };
+  const span = Math.hypot(palm.x - root.x, palm.y - root.y);
+  const angle = Math.atan2(root.x - palm.x, palm.y - root.y);
+  const across = { x: Math.cos(angle), y: Math.sin(angle) };
+  const guide = mixPoint(root, palm, 0.4);
+  // 内侧描边从胸前起笔，让上臂融进胸口，双爪并用时中间仍有留白。
+  const innerRoot = mixPoint(root, palm, Math.min(0.38, 15 / span));
+  const innerGuide = mixPoint(root, palm, 0.53);
+  return {
+    ...pose,
+    shoulder: mixPoint(pose.shoulder, offset(root, across, -radius - 0.6), amount),
+    innerShoulder: mixPoint(pose.armpit, offset(innerRoot, across, radius + 0.6), amount),
+    outerControl: mixPoint(pose.outerControl, offset(guide, across, -radius), amount),
+    innerControl: mixPoint(pose.innerControl, offset(innerGuide, across, radius), amount),
+    chest: mixPoint(pose.chest, { x: root.x, y: root.y - 7 }, amount),
+    angle: mix(pose.angle, angle, amount),
+    palmTangent: mix(pose.palmTangent, span * 0.32, amount),
+  };
+}
+
+function drawFrontPaw(ctx: CanvasRenderingContext2D, pose: PawPose): void {
+  const { palm, shoulder, outerControl, innerShoulder = pose.armpit, innerControl, chest, angle, palmRadius, palmTangent } = pose;
+  const acrossX = Math.cos(angle);
+  const acrossY = Math.sin(angle);
+  const pawOffsetX = acrossX * palmRadius;
+  const pawOffsetY = acrossY * palmRadius;
+  const outerX = palm.x - pawOffsetX;
+  const outerY = palm.y - pawOffsetY;
+  const innerX = palm.x + pawOffsetX;
+  const innerY = palm.y + pawOffsetY;
+  const tangentX = acrossY * palmTangent;
+  const tangentY = acrossX * palmTangent;
+
+  const arm = new Path2D();
+  arm.moveTo(shoulder.x, shoulder.y);
+  arm.bezierCurveTo(outerControl.x, outerControl.y, outerX + tangentX, outerY - tangentY, outerX, outerY);
+  // 圆掌和两侧轮廓相切。够键时肩线前移，掌的宽度和圆度保持一致。
+  arm.arc(palm.x, palm.y, palmRadius, angle - Math.PI, angle, true);
+  arm.bezierCurveTo(innerX + tangentX, innerY - tangentY, innerControl.x, innerControl.y, innerShoulder.x, innerShoulder.y);
+
+  // 填色延伸到胸口内部，抬爪过程中肩部和胸口也会相接。
+  const filledArm = new Path2D(arm);
+  filledArm.lineTo(chest.x, chest.y);
+  filledArm.closePath();
+  ctx.fill(filledArm);
+  ctx.stroke(arm);
+}
+
+function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bothExtended: number): PawPose {
+  const pressDepth = motion?.pressDepth ?? 0;
+  const lift = Math.sin(Math.PI * reach);
+  const lowered = Math.max(0, 1 - reach / crossover) ** 2;
+  const reference = pressDepth === 0 ? aRestPoint : sceneToBear.transformPoint(keyPoint(aKey, pressDepth));
+  const key = motion ? sceneToBear.transformPoint(motion.aim) : aRestPoint;
+  const x = mirrored ? 240 - key.x : key.x;
+  const dx = x - reference.x;
+  // 保留 A 键的原姿势，并在相邻键之间平滑过渡到随肩至掌方向变化的轮廓。
+  const weight = (mirrored ? 1 : clamp(Math.hypot(dx, key.y - reference.y) / 11, 0, 1)) * clamp(reach / 0.42, 0, 1);
+  const oldAcross = clamp(dx, -42, 55) * reach;
+  const oldAngle = clamp(0.3 - dx * 0.028, -0.95, 1.02);
+  const oldContactX = x + 4 + 10 * (Math.sin(oldAngle) - Math.sin(0.3));
+  const oldContactY = key.y - 10 + 10 * (Math.cos(0.3) - Math.cos(oldAngle));
+  // 远处的右键由前臂去够，右肩仍留在下巴后方。
+  const rootX = 76 + clamp((x - 76) * 0.45, mirrored ? -7 : -15, 19) * reach;
+  const shoulderForward = 7 * clamp((key.y - 184) / 28, 0, 1) * reach;
+  const rootY = 143 - Math.max(0, 74 - rootX) * 0.3 + clamp((key.y - 185) * 0.1, -2.2, 2.6) * reach + shoulderForward;
+  const targetX = x - rootX;
+  const targetY = key.y - rootY;
+  const targetLength = Math.hypot(targetX, targetY);
+  const contactX = mix(oldContactX, x - 10.5 * targetX / targetLength, weight);
+  const contactY = mix(oldContactY, key.y - 10.5 * targetY / targetLength, weight);
+  const palm = {
+    x: 79 + (contactX - 79) * reach,
+    // 抬起阶段先离开后沿，再往各排不同深度落下。
+    y: 155 + (reference.y - 10 - 155) * reach + (contactY - reference.y + 10) * reach ** 4
+      - 18 * lift + 28 * lowered,
+  };
+  const angle = mix(oldAngle + (-1.05 - oldAngle) * (1 - reach), Math.atan2(rootX - palm.x, Math.max(8, palm.y - rootY)), weight);
+  const normalX = Math.cos(angle);
+  const normalY = Math.sin(angle);
+  const alongX = -normalY;
+  const alongY = normalX;
+  const length = Math.max(2, (palm.x - rootX) * alongX + (palm.y - rootY) * alongY);
+  // 短行程的控制点跟着臂长缩短，前缘和内侧都顺着前臂走。
+  const shoulder = { x: rootX - 12.5 * normalX, y: rootY - 12.5 * normalY - shoulderForward };
+  const shoulderRun = length * 0.46;
+  const sideCurve = clamp((length - 22) * 0.16, 0, 7);
+  const armpitRun = Math.min(13, length * 0.26);
+  const armpit = { x: rootX + 11.2 * normalX + armpitRun * alongX, y: rootY + 11.2 * normalY + armpitRun * alongY };
+  const insideRun = (length - armpitRun) * 0.37;
+  const oldShoulder = { x: 73 - 2 * reach + 0.32 * oldAcross, y: 141 + 8 * reach };
+  const oldArmpit = {
+    x: 86 - 6 * reach + 0.27 * oldAcross,
+    y: 148 + 14 * reach - 4 * lift + 23 * lowered + clamp(contactY - reference.y + 10, -12, 12) * 0.3 * reach,
+  };
+  const pose = poseLongReach({
+    palm, reach, angle, pressDepth, palmRadius,
+    shoulder: mixPoint(oldShoulder, shoulder, weight),
+    outerControl: mixPoint(
+      { x: oldShoulder.x - 12 - 5 * reach, y: oldShoulder.y + 7 },
+      { x: shoulder.x + shoulderRun * alongX - sideCurve * normalX, y: rootY - 12.5 * normalY + shoulderRun * alongY - sideCurve * normalY },
+      weight,
+    ),
+    armpit: mixPoint(oldArmpit, armpit, weight),
+    innerControl: mixPoint(
+      { x: oldArmpit.x - 3, y: oldArmpit.y - 3 + 10 * reach },
+      { x: armpit.x + insideRun * alongX - sideCurve * normalX * 0.35, y: armpit.y + insideRun * alongY - sideCurve * normalY * 0.35 },
+      weight,
+    ),
+    chest: { x: mix(100, 110, weight), y: mix(146, 140, weight) },
+    palmTangent: mix(8 + 6 * reach, Math.min(13, length * 0.32), weight),
+    headTurn: clamp((115 - x) / 84, 0, 1),
+    headDip: clamp((key.y - 165) / 43, 0, 1),
+    forwardReach: 0,
+  }, key.y, bothExtended);
+  return poseCenterReach(pose, x, key.y, bothExtended);
+}
+
+function liftShoulder(pose: PawPose, neckLift: number): PawPose {
+  if (!neckLift) return pose;
+  return {
+    ...pose,
+    // 外轮廓从下巴后方起笔，抬高颈部时肩根仍藏在头部后面。
+    shoulder: { x: pose.shoulder.x + 0.48 * neckLift, y: pose.shoulder.y - 1.4 * neckLift },
+    outerControl: { x: pose.outerControl.x + 0.15 * neckLift, y: pose.outerControl.y - 0.45 * neckLift },
+    chest: { ...pose.chest, y: pose.chest.y - neckLift },
+  };
+}
+
+function drawPaws(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, above: boolean): void {
+  if ((left.reach >= crossover) === above) drawFrontPaw(ctx, left);
+  if (right && (right.reach >= crossover) === above) {
+    ctx.save();
+    ctx.translate(240, 0);
+    ctx.scale(-1, 1);
+    drawFrontPaw(ctx, right);
+    ctx.restore();
+  }
+}
+
+function applyBearStyle(ctx: CanvasRenderingContext2D): void {
+  ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
+  ctx.fillStyle = fur;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = outlineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+}
+
+export function drawBearScene(
+  ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
+  pressDepths: ReadonlyMap<KeyPlacement, number>,
+): void {
+  const leftReach = smoothStep(leftMotion?.swing ?? 0);
+  const rightReach = smoothStep(rightMotion?.swing ?? 0);
+  const bothExtended = smoothStep(Math.min(leftReach, rightReach) / 0.86);
+  const neckLift = 5 * bothExtended;
+  const left = liftShoulder(posePaw(leftMotion, leftReach, false, bothExtended), neckLift);
+  const right = rightMotion ? liftShoulder(posePaw(rightMotion, rightReach, true, bothExtended), neckLift) : null;
+
+  ctx.save();
+  applyBearStyle(ctx);
+  drawTorso(ctx, left, right, neckLift);
+  drawPaws(ctx, left, right, false);
+  ctx.fillStyle = ink;
+  // 领结挂在颈部，随上身平移。
+  ctx.translate(0, -neckLift);
+  ctx.fill(collar);
+  ctx.restore();
+
+  // 前爪抬离后沿后再切到键盘前方，收手时沿同一路径回到键盘后。
+  drawKeyboard(ctx, pressDepths);
+
+  ctx.save();
+  applyBearStyle(ctx);
+  drawPaws(ctx, left, right, true);
+  drawHead(ctx, left, right, bothExtended, neckLift);
+  ctx.restore();
+}
