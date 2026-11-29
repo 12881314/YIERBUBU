@@ -1,7 +1,7 @@
 import './style.css';
 import { keyAtPoint, keyForCode, keyPoint, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
-import { drawBearScene, scene, type PawMotion } from './whiteBear';
+import { drawBearScene, scene, type Character, type PawMotion } from './bearScene';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -30,13 +30,14 @@ interface HandMotion {
 
 const canvas = document.querySelector<HTMLCanvasElement>('#bear-scene');
 const status = document.querySelector<HTMLParagraphElement>('#press-status');
+const characters = document.querySelector<HTMLFieldSetElement>('#characters');
 const context = canvas?.getContext('2d');
 
-if (!canvas || !status || !context) {
-  throw new Error('白熊画面需要 Canvas 2D 和按键状态提示。');
+if (!canvas || !status || !context || !characters) {
+  throw new Error('一二和布布的画面需要 Canvas 2D、角色选择和按键状态提示。');
 }
 
-startBearScene(canvas, context, status);
+startBearScene(canvas, context, status, characters);
 
 function pressDepthAt(progress: number): number {
   return Math.max(0, (progress - contactProgress) / (1 - contactProgress));
@@ -94,7 +95,9 @@ function startBearScene(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
   status: HTMLParagraphElement,
+  characters: HTMLFieldSetElement,
 ): void {
+  let character = syncCharacter();
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
@@ -110,8 +113,20 @@ function startBearScene(
   function render(): void {
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
-    drawBearScene(ctx, left.pose, right.pose, depths, mouse);
+    drawBearScene(ctx, left.pose, right.pose, depths, mouse, character);
   }
+
+  function syncCharacter(): Character {
+    const selected = characters.querySelector<HTMLInputElement>('input:checked')?.value === '布布' ? '布布' : '一二';
+    canvas.setAttribute('aria-label', `${selected}坐在键盘和鼠标前`);
+    return selected;
+  }
+
+  characters.addEventListener('change', () => {
+    character = syncCharacter();
+    render();
+    status.textContent = `已选择${character}`;
+  });
 
   function resizeCanvas(): void {
     const box = canvas.getBoundingClientRect();
@@ -204,7 +219,7 @@ function startBearScene(
   }
 
   function updateInput(motion: KeyMotion): void {
-    status.textContent = `白熊${motion.holds > 0 ? '按下' : '松开'} ${motion.key.label} 键`;
+    status.textContent = `${character}${motion.holds > 0 ? '按下' : '松开'} ${motion.key.label} 键`;
     scheduleMotion();
   }
 
@@ -231,6 +246,8 @@ function startBearScene(
   }
 
   window.addEventListener('keydown', (event) => {
+    if (event.target instanceof HTMLInputElement && characters.contains(event.target)
+      && (event.code === 'Space' || event.code.startsWith('Arrow'))) return;
     const key = keyForCode(event.code);
     if (!key) return;
     if (!preserveBrowserShortcut(event)) event.preventDefault();

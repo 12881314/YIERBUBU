@@ -19,11 +19,57 @@ body {
   max-width: max(300px, calc((100vh - 150px) * 6 / 5));
 }
 
+.scene-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+}
+
 h1 {
-  margin: 0 0 14px;
+  margin: 0;
   font-size: 24px;
   font-weight: 650;
   line-height: 1.25;
+}
+
+#characters {
+  display: flex;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid #cdbfb4;
+  border-radius: 12px;
+}
+
+#characters label {
+  position: relative;
+  cursor: pointer;
+}
+
+#characters input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+#characters span {
+  display: block;
+  padding: 6px 13px;
+  border-radius: 8px;
+}
+
+#characters input:checked + span {
+  background: #583a2e;
+  color: white;
+}
+
+#characters input:focus-visible + span {
+  outline: 2px solid #583a2e;
+  outline-offset: 2px;
 }
 
 #bear-scene {
