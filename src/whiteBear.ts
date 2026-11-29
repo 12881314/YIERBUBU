@@ -1,4 +1,5 @@
 import { aKey, drawKeyboard, keyboardCenterX, keyPoint, type KeyPlacement } from './keyboard';
+import { drawMouse, mouseHome, type MousePosition } from './mouse';
 
 export const scene = { width: 600, height: 500 };
 
@@ -21,6 +22,7 @@ export interface PawMotion {
   aim: Point;
   swing: number;
   pressDepth: number;
+  mouseGrip?: number;
 }
 
 interface PawPose {
@@ -39,6 +41,7 @@ interface PawPose {
   headTurn: number;
   headDip: number;
   forwardReach: number;
+  mouseReach: number;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
@@ -93,10 +96,11 @@ function drawHead(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose |
   const rightTurn = rightReach * (right?.headTurn ?? 0);
   const rightDip = rightReach * mix(0.22, 0.78, right?.headDip ?? 0);
   const rightPress = right?.pressDepth ?? 0;
-  const leftTurn = left.reach * (1 - 0.48 * rightReach);
+  const leftKeyReach = left.reach - left.mouseReach;
+  const leftTurn = leftKeyReach * (1 - 0.48 * rightReach);
   const leftPress = left.pressDepth * (1 - 0.48 * rightReach);
-  const dip = Math.max(left.reach, rightDip);
-  const headDrop = Math.max(3 * left.reach, rightReach * mix(0.7, 5.8, right?.headDip ?? 0));
+  const dip = Math.max(leftKeyReach, 0.2 * left.mouseReach, rightDip);
+  const headDrop = Math.max(3 * leftKeyReach, 1.2 * left.mouseReach, rightReach * mix(0.7, 5.8, right?.headDip ?? 0));
   const rightForward = right?.forwardReach ?? 0;
   const lean = 4 * Math.max(left.forwardReach, rightForward) + 2 * Math.min(left.forwardReach, rightForward);
   const pressDrop = 1.5 * Math.max(left.pressDepth, 0.53 * rightPress);
@@ -125,7 +129,7 @@ function drawHead(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose |
   // 近耳盖住一点头顶，和后方被挡住的耳根形成前后关系。
   ctx.fillStyle = ink;
   oval(ctx, 173, 40, 16.6, 16.1, 0.35);
-  ctx.translate(-2 * leftTurn + 1.2 * rightTurn, 2.5 * dip);
+  ctx.translate(-2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn, 2.5 * dip);
   oval(ctx, 84.5, 108.5, 6.9, 7.2);
   oval(ctx, 137.5, 109.5, 7.1, 7.2);
   ctx.lineWidth = 2.9;
@@ -145,7 +149,7 @@ function drawTorso(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose 
     edge.bezierCurveTo(165, 196, x + 1, y + 7, x, y);
   } else {
     // 右爪没抬起时沿用坐姿原有的身侧轮廓。
-    const rest = 1 - left.reach;
+    const rest = 1 - (left.reach - left.mouseReach);
     edge.bezierCurveTo(155, 191, 158 - 8 * rest, 177 + 9 * rest, 158 - 11 * rest, 164 + 16 * rest);
     edge.bezierCurveTo(164 - 12 * rest, 172 + 15 * rest, 177 - 6 * rest, 171 + 16 * rest, 179 - 8 * rest, 163 + 14 * rest);
     edge.bezierCurveTo(182 - 10 * rest, 155 + 10 * rest, 173 - 6 * rest, 148 + 2 * rest, 157, 145);
@@ -166,7 +170,7 @@ const aRestPoint = sceneToBear.transformPoint(keyPoint(aKey, 0));
 
 function poseLongReach(pose: PawPose, keyY: number, bothExtended: number): PawPose {
   // 够到前排时，胸侧和肩线一起向键面靠近，手臂只用一条连续的轮廓。
-  const amount = smoothStep((keyY - 193) / 5) * smoothStep((pose.palm.y - 160) / 25);
+  const amount = smoothStep((keyY - 193) / 5) * smoothStep((pose.palm.y - 160) / 25) * (1 - pose.mouseReach);
   if (!amount) return pose;
 
   const { palm } = pose;
@@ -194,7 +198,7 @@ function poseLongReach(pose: PawPose, keyY: number, bothExtended: number): PawPo
 }
 
 function poseCenterReach(pose: PawPose, keyX: number, keyY: number, bothExtended: number): PawPose {
-  const amount = smoothStep((keyX - 85) / 12) * smoothStep((keyY - 190) / 4) * smoothStep((pose.reach - 0.2) / 0.45);
+  const amount = smoothStep((keyX - 85) / 12) * smoothStep((keyY - 190) / 4) * smoothStep((pose.reach - 0.2) / 0.45) * (1 - pose.mouseReach);
   if (!amount) return pose;
 
   // 往键盘中间伸时，肩线和爪尖用同一个方向，内侧轮廓独立于躯干侧边。
@@ -251,12 +255,14 @@ function drawFrontPaw(ctx: CanvasRenderingContext2D, pose: PawPose): void {
   ctx.stroke(arm);
 }
 
-function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bothExtended: number): PawPose {
+function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bothExtended: number, toBear: DOMMatrix): PawPose {
   const pressDepth = motion?.pressDepth ?? 0;
+  const mouseGrip = motion?.mouseGrip ?? 0;
+  const mouseReach = mouseGrip * reach;
   const lift = Math.sin(Math.PI * reach);
   const lowered = Math.max(0, 1 - reach / crossover) ** 2;
   const reference = pressDepth === 0 ? aRestPoint : sceneToBear.transformPoint(keyPoint(aKey, pressDepth));
-  const key = motion ? sceneToBear.transformPoint(motion.aim) : aRestPoint;
+  const key = motion ? toBear.transformPoint(motion.aim) : aRestPoint;
   const x = mirrored ? 240 - key.x : key.x;
   const dx = x - reference.x;
   // 保留 A 键的原姿势，并在相邻键之间平滑过渡到随肩至掌方向变化的轮廓。
@@ -265,19 +271,23 @@ function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bot
   const oldAngle = clamp(0.3 - dx * 0.028, -0.95, 1.02);
   const oldContactX = x + 4 + 10 * (Math.sin(oldAngle) - Math.sin(0.3));
   const oldContactY = key.y - 10 + 10 * (Math.cos(0.3) - Math.cos(oldAngle));
-  // 远处的右键由前臂去够，右肩仍留在下巴后方。
-  const rootX = 76 + clamp((x - 76) * 0.45, mirrored ? -7 : -15, 19) * reach;
+  // 握鼠标时肩位朝键盘左侧打开，掌心搭在鼠标背上。
+  const keyRootX = 76 + clamp((x - 76) * 0.45, mirrored ? -7 : -15, 19) * reach;
+  const rootX = mix(keyRootX, 62, mouseReach);
   const shoulderForward = 7 * clamp((key.y - 184) / 28, 0, 1) * reach;
   const rootY = 143 - Math.max(0, 74 - rootX) * 0.3 + clamp((key.y - 185) * 0.1, -2.2, 2.6) * reach + shoulderForward;
   const targetX = x - rootX;
   const targetY = key.y - rootY;
   const targetLength = Math.hypot(targetX, targetY);
-  const contactX = mix(oldContactX, x - 10.5 * targetX / targetLength, weight);
-  const contactY = mix(oldContactY, key.y - 10.5 * targetY / targetLength, weight);
+  const contactX = mix(oldContactX, x - 10.5 * (1 - mouseGrip) * targetX / targetLength, weight);
+  const contactY = mix(oldContactY, key.y - 10.5 * (1 - mouseGrip) * targetY / targetLength, weight);
+  // 取鼠标时肩膀先靠过去，前爪随后向下搭到鼠标背上。
+  const horizontalTravel = mix(reach, reach ** 1.5, mouseGrip);
+  const forwardTravel = mix(reach ** 4, reach ** 3, mouseGrip);
   const palm = {
-    x: 79 + (contactX - 79) * reach,
+    x: 79 + (contactX - 79) * horizontalTravel,
     // 抬起阶段先离开后沿，再往各排不同深度落下。
-    y: 155 + (reference.y - 10 - 155) * reach + (contactY - reference.y + 10) * reach ** 4
+    y: 155 + (reference.y - 10 - 155) * reach + (contactY - reference.y + 10) * forwardTravel
       - 18 * lift + 28 * lowered,
   };
   const angle = mix(oldAngle + (-1.05 - oldAngle) * (1 - reach), Math.atan2(rootX - palm.x, Math.max(8, palm.y - rootY)), weight);
@@ -287,7 +297,11 @@ function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bot
   const alongY = normalX;
   const length = Math.max(2, (palm.x - rootX) * alongX + (palm.y - rootY) * alongY);
   // 短行程的控制点跟着臂长缩短，前缘和内侧都顺着前臂走。
-  const shoulder = { x: rootX - 12.5 * normalX, y: rootY - 12.5 * normalY - shoulderForward };
+  const outerRootY = mix(rootY - 12.5 * normalY, 143, mouseReach);
+  const shoulder = {
+    x: rootX - 12.5 * normalX,
+    y: outerRootY - shoulderForward * (1 - mouseReach),
+  };
   const shoulderRun = length * 0.46;
   const sideCurve = clamp((length - 22) * 0.16, 0, 7);
   const armpitRun = Math.min(13, length * 0.26);
@@ -299,11 +313,12 @@ function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bot
     y: 148 + 14 * reach - 4 * lift + 23 * lowered + clamp(contactY - reference.y + 10, -12, 12) * 0.3 * reach,
   };
   const pose = poseLongReach({
-    palm, reach, angle, pressDepth, palmRadius,
+    palm, reach, angle, pressDepth, mouseReach,
+    palmRadius: mix(palmRadius, 9.4, mouseReach),
     shoulder: mixPoint(oldShoulder, shoulder, weight),
     outerControl: mixPoint(
       { x: oldShoulder.x - 12 - 5 * reach, y: oldShoulder.y + 7 },
-      { x: shoulder.x + shoulderRun * alongX - sideCurve * normalX, y: rootY - 12.5 * normalY + shoulderRun * alongY - sideCurve * normalY },
+      { x: shoulder.x + shoulderRun * alongX - sideCurve * normalX, y: outerRootY + shoulderRun * alongY - sideCurve * normalY },
       weight,
     ),
     armpit: mixPoint(oldArmpit, armpit, weight),
@@ -343,8 +358,8 @@ function drawPaws(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose |
   }
 }
 
-function applyBearStyle(ctx: CanvasRenderingContext2D): void {
-  ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
+function applyBearStyle(ctx: CanvasRenderingContext2D, transform: DOMMatrix): void {
+  ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
   ctx.fillStyle = fur;
   ctx.strokeStyle = ink;
   ctx.lineWidth = outlineWidth;
@@ -354,17 +369,27 @@ function applyBearStyle(ctx: CanvasRenderingContext2D): void {
 
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
-  pressDepths: ReadonlyMap<KeyPlacement, number>,
+  pressDepths: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition,
 ): void {
   const leftReach = smoothStep(leftMotion?.swing ?? 0);
   const rightReach = smoothStep(rightMotion?.swing ?? 0);
-  const bothExtended = smoothStep(Math.min(leftReach, rightReach) / 0.86);
+  const mouseReach = leftReach * (leftMotion?.mouseGrip ?? 0);
+  const leftKeyReach = leftReach - mouseReach;
+  const bothExtended = smoothStep(Math.min(leftKeyReach, rightReach) / 0.86);
   const neckLift = 5 * bothExtended;
-  const left = liftShoulder(posePaw(leftMotion, leftReach, false, bothExtended), neckLift);
-  const right = rightMotion ? liftShoulder(posePaw(rightMotion, rightReach, true, bothExtended), neckLift) : null;
+
+  // 上身绕坐姿下方倾向鼠标，双爪用新坐标换算落点，仍能对准鼠标和键帽。
+  const lean = mouseReach * (1 - 0.18 * rightReach);
+  const towardMouse = 15 + (mouseHome.x - mouse.x) * 0.25;
+  const bodyTransform = lean > 0 ? bearToScene
+    .translate(-towardMouse * lean, (1.6 + (mouse.y - mouseHome.y) * 0.1) * lean)
+    .translate(120, 172).rotate(-6 * lean).translate(-120, -172) : bearToScene;
+  const toBear = lean > 0 ? bodyTransform.inverse() : sceneToBear;
+  const left = liftShoulder(posePaw(leftMotion, leftReach, false, bothExtended, toBear), neckLift);
+  const right = rightMotion ? liftShoulder(posePaw(rightMotion, rightReach, true, bothExtended, toBear), neckLift) : null;
 
   ctx.save();
-  applyBearStyle(ctx);
+  applyBearStyle(ctx, bodyTransform);
   drawTorso(ctx, left, right, neckLift);
   drawPaws(ctx, left, right, false);
   ctx.fillStyle = ink;
@@ -375,9 +400,10 @@ export function drawBearScene(
 
   // 前爪抬离后沿后再切到键盘前方，收手时沿同一路径回到键盘后。
   drawKeyboard(ctx, pressDepths);
+  drawMouse(ctx, mouse);
 
   ctx.save();
-  applyBearStyle(ctx);
+  applyBearStyle(ctx, bodyTransform);
   drawPaws(ctx, left, right, true);
   drawHead(ctx, left, right, bothExtended, neckLift);
   ctx.restore();

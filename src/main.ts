@@ -1,10 +1,13 @@
 import './style.css';
 import { keyAtPoint, keyForCode, keyPoint, type KeyPlacement } from './keyboard';
+import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
 import { drawBearScene, scene, type PawMotion } from './whiteBear';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
 const changeKeySeconds = 0.06;
+const mouseIdleDelayMs = 350;
+const keyReleaseForMouse = 0.38;
 
 interface KeyMotion {
   key: KeyPlacement;
@@ -13,8 +16,13 @@ interface KeyMotion {
   completingTap: boolean;
 }
 
+interface HandTarget {
+  id: KeyPlacement | 'mouse';
+  pose: PawMotion;
+}
+
 interface HandMotion {
-  key: KeyPlacement | null;
+  target: HandTarget['id'] | null;
   pose: PawMotion | null;
   from: PawMotion | null;
   travel: number;
@@ -34,27 +42,31 @@ function pressDepthAt(progress: number): number {
   return Math.max(0, (progress - contactProgress) / (1 - contactProgress));
 }
 
-function updateHand(hand: HandMotion, target: KeyMotion | null, seconds: number): boolean {
+function keyTarget(motion: KeyMotion | null): HandTarget | null {
+  if (!motion) return null;
+  const depth = pressDepthAt(motion.progress);
+  return {
+    id: motion.key,
+    pose: { aim: keyPoint(motion.key, depth), swing: Math.min(1, motion.progress / contactProgress), pressDepth: depth },
+  };
+}
+
+function updateHand(hand: HandMotion, target: HandTarget | null, seconds: number): boolean {
   if (!target) {
-    hand.key = null;
+    hand.target = null;
     hand.pose = null;
     hand.from = null;
     return false;
   }
 
-  const depth = pressDepthAt(target.progress);
-  const next: PawMotion = {
-    aim: keyPoint(target.key, depth),
-    swing: Math.min(1, target.progress / contactProgress),
-    pressDepth: depth,
-  };
-  if (hand.key !== target.key) {
-    hand.key = target.key;
+  const next = target.pose;
+  if (hand.target !== target.id) {
+    hand.target = target.id;
     hand.from = hand.pose;
     hand.travel = 0;
   }
 
-  // 同一只爪连续够不同键时，从当前画面接过去，换键途中稍微抬爪。
+  // 同一只爪换键或在键盘和鼠标之间切换时，从当前画面接着走。
   hand.travel = Math.min(1, hand.travel + seconds / changeKeySeconds);
   if (hand.from && hand.travel < 1) {
     const mix = hand.travel * hand.travel * (3 - 2 * hand.travel);
@@ -63,6 +75,7 @@ function updateHand(hand: HandMotion, target: KeyMotion | null, seconds: number)
       aim: { x: from.aim.x + (next.aim.x - from.aim.x) * mix, y: from.aim.y + (next.aim.y - from.aim.y) * mix },
       swing: Math.max(0, from.swing + (next.swing - from.swing) * mix - 0.26 * Math.sin(Math.PI * mix)),
       pressDepth: from.pressDepth + (next.pressDepth - from.pressDepth) * mix,
+      mouseGrip: (from.mouseGrip ?? 0) * (1 - mix) + (next.mouseGrip ?? 0) * mix,
     };
     return true;
   }
@@ -70,6 +83,11 @@ function updateHand(hand: HandMotion, target: KeyMotion | null, seconds: number)
   hand.pose = next;
   hand.from = null;
   return false;
+}
+
+function approach(value: number, target: number, blend: number, tolerance: number): number {
+  const next = value + (target - value) * blend;
+  return Math.abs(next - target) < tolerance ? target : next;
 }
 
 function startBearScene(
@@ -81,15 +99,18 @@ function startBearScene(
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
   const depths = new Map<KeyPlacement, number>();
-  const left: HandMotion = { key: null, pose: null, from: null, travel: 1 };
+  const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
   const right: HandMotion = { ...left };
+  let pointer: MousePosition | null = null;
+  let mouseIdleTimer: number | undefined;
+  const mouse = { ...mouseHome };
   let frameId: number | null = null;
   let previousTime = 0;
 
   function render(): void {
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
-    drawBearScene(ctx, left.pose, right.pose, depths);
+    drawBearScene(ctx, left.pose, right.pose, depths, mouse);
   }
 
   function resizeCanvas(): void {
@@ -102,22 +123,44 @@ function startBearScene(
     render();
   }
 
-  function updateScene(seconds: number): boolean {
-    let leftTarget: KeyMotion | null = null;
+  function keyForMousePaw(mouseActive: boolean): KeyMotion | null {
+    let target: KeyMotion | null = null;
+    // 右爪在画面左侧。交给鼠标后，按键剩余的回弹不再抢回这只爪。
+    for (const motion of motions.values()) {
+      if (motion.key.hand !== 'left') continue;
+      const finishingRelease = !mouseActive && left.target === motion.key;
+      if (motion.holds > 0 || motion.completingTap || motion.progress > keyReleaseForMouse || finishingRelease) {
+        target = motion;
+      }
+    }
+    return target;
+  }
+
+  function updateScene(seconds: number, immediate = false): boolean {
+    const mouseActive = mouseIdleTimer !== undefined;
+    let leftTarget = keyTarget(keyForMousePaw(mouseActive));
     let rightTarget: KeyMotion | null = null;
     depths.clear();
     for (const [key, motion] of motions) {
       // 顺序按最近一次按下更新。每只爪优先照顾自己这侧最后按的键。
-      if (key.hand === 'left') leftTarget = motion;
-      else rightTarget = motion;
+      if (key.hand === 'right') rightTarget = motion;
       const depth = pressDepthAt(motion.progress);
       if (depth > 0) depths.set(key, depth);
     }
 
+    let mouseMoving = false;
+    if (!leftTarget && (mouseActive || left.target === 'mouse')) {
+      const goal = mouseActive ? 1 : 0;
+      const swing = approach(left.pose?.swing ?? 0, goal, immediate ? 1 : 1 - Math.exp(-18 * seconds), 0.004);
+      mouseMoving = swing !== goal;
+      if (swing > 0) {
+        leftTarget = { id: 'mouse', pose: { aim: mouseGripPoint(mouse), swing, pressDepth: 0, mouseGrip: 1 } };
+      }
+    }
     const leftMoving = updateHand(left, leftTarget, seconds);
-    const rightMoving = updateHand(right, rightTarget, seconds);
+    const rightMoving = updateHand(right, keyTarget(rightTarget), seconds);
     render();
-    return leftMoving || rightMoving;
+    return leftMoving || rightMoving || mouseMoving;
   }
 
   function animate(time: number): void {
@@ -152,13 +195,17 @@ function startBearScene(
       motion.progress = motion.holds > 0 ? 1 : 0;
       if (motion.progress === 0) motions.delete(key);
     }
-    updateScene(changeKeySeconds);
+    updateScene(changeKeySeconds, true);
+  }
+
+  function scheduleMotion(): void {
+    if (reducedMotion.matches) finishMotion();
+    else if (frameId === null) frameId = requestAnimationFrame(animate);
   }
 
   function updateInput(motion: KeyMotion): void {
     status.textContent = `白熊${motion.holds > 0 ? '按下' : '松开'} ${motion.key.label} 键`;
-    if (reducedMotion.matches) finishMotion();
-    else if (frameId === null) frameId = requestAnimationFrame(animate);
+    scheduleMotion();
   }
 
   function hold(source: string, key: KeyPlacement): void {
@@ -197,6 +244,38 @@ function startBearScene(
     release(source);
   });
 
+  function resetPointer(): void {
+    pointer = null;
+    window.clearTimeout(mouseIdleTimer);
+    mouseIdleTimer = undefined;
+  }
+
+  window.addEventListener('pointermove', (event) => {
+    if (event.pointerType !== 'mouse') return;
+    const next = { x: event.clientX, y: event.clientY };
+    if (pointer && next.x === pointer.x && next.y === pointer.y) return;
+    if (pointer && !keyForMousePaw(true)) {
+      // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围。
+      const dx = (next.x - pointer.x) * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
+      const dy = (next.y - pointer.y) * scene.height / Math.max(1, canvas.clientHeight) * 0.18;
+      mouse.x = Math.max(mouseHome.x - 10, Math.min(mouseHome.x + 10, mouse.x + dx));
+      mouse.y = Math.max(mouseHome.y - 12, Math.min(mouseHome.y + 12, mouse.y + dy));
+    }
+    pointer = next;
+    window.clearTimeout(mouseIdleTimer);
+    mouseIdleTimer = window.setTimeout(() => {
+      mouseIdleTimer = undefined;
+      scheduleMotion();
+    }, mouseIdleDelayMs);
+    scheduleMotion();
+  });
+
+  document.documentElement.addEventListener('pointerleave', (event) => {
+    if (event.pointerType !== 'mouse' || !pointer) return;
+    resetPointer();
+    scheduleMotion();
+  });
+
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
     const box = canvas.getBoundingClientRect();
@@ -217,6 +296,7 @@ function startBearScene(
     // 失焦清空所有输入来源，防止系统把 keyup 送给其他窗口时留下压住的键。
     inputs.clear();
     motions.clear();
+    resetPointer();
     status.textContent = '';
     finishMotion();
   }
