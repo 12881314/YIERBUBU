@@ -1,4 +1,5 @@
 type KeyColor = 'base' | 'primary' | 'secondary' | 'accent';
+export type Facing = 'left' | 'center' | 'right';
 
 interface Key {
   label: string;
@@ -12,6 +13,7 @@ export interface KeyPlacement extends Omit<Key, 'units'> {
   y: number;
   width: number;
   hand: 'left' | 'right';
+  facing: Facing;
 }
 
 const palettes = {
@@ -94,9 +96,11 @@ const positions: KeyPlacement[] = rows.flatMap((row, rowIndex) => {
   let startX = padding;
   return row.map(({ units = 1, ...key }, column) => {
     const cellWidth = units * unitWidth;
+    const keyCenter = (startX - padding + cellWidth / 2) / unitWidth;
     const placement: KeyPlacement = {
       ...key, x: startX, y: padding + rowIndex * rowPitch, width: cellWidth - 3,
       hand: column < leftHandKeysPerRow[rowIndex] ? 'left' : 'right',
+      facing: keyCenter < 5 ? 'left' : keyCenter < 10 ? 'center' : 'right',
     };
     startX += cellWidth;
     return placement;

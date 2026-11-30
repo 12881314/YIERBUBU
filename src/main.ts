@@ -1,5 +1,5 @@
 import './style.css';
-import { keyAtPoint, keyForCode, keyPoint, type KeyPlacement } from './keyboard';
+import { keyAtPoint, keyForCode, keyPoint, type Facing, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
 import { drawBearScene, scene, type Character, type PawMotion } from './bearScene';
 
@@ -117,6 +117,7 @@ function startBearScene(
   characters: HTMLFieldSetElement,
 ): void {
   let character = syncCharacter();
+  let facing: Facing = 'left';
   const header = characters.closest('header')!;
   if (petWindow) {
     document.documentElement.classList.add('desktop-pet');
@@ -155,7 +156,7 @@ function startBearScene(
   function render(): void {
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
-    drawBearScene(ctx, left.pose, right.pose, depths, mouse, character);
+    drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing);
   }
 
   function syncCharacter(): Character {
@@ -197,13 +198,18 @@ function startBearScene(
     const mouseActive = mouseIdleTimer !== undefined;
     let leftTarget = keyTarget(keyForMousePaw(mouseActive));
     let rightTarget: KeyMotion | null = null;
+    let gazeKey: KeyPlacement | undefined;
     depths.clear();
     for (const [key, motion] of motions) {
       // 顺序按最近一次按下更新。每只爪优先照顾自己这侧最后按的键。
       if (key.hand === 'right') rightTarget = motion;
+      if (motion.holds > 0 || motion.completingTap) gazeKey = key;
       const depth = pressDepthAt(motion.progress);
       if (depth > 0) depths.set(key, depth);
     }
+    // 松键回弹时保持原朝向，避免在连续敲键之间闪回左侧。
+    if (gazeKey) facing = gazeKey.facing;
+    else if (motions.size === 0) facing = 'left';
 
     let mouseMoving = false;
     if (!leftTarget && (mouseActive || left.target === 'mouse')) {

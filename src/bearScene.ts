@@ -1,4 +1,4 @@
-import { aKey, drawKeyboard, keyboardCenterX, keyPoint, type KeyPlacement } from './keyboard';
+import { aKey, drawKeyboard, keyboardCenterX, keyPoint, type Facing, type KeyPlacement } from './keyboard';
 import { drawMouse, mouseHome, type MousePosition } from './mouse';
 
 export const scene = { width: 600, height: 500 };
@@ -81,13 +81,16 @@ const smile = new Path2D(`
   M 103 113 C 104 117 109 117 111 113 C 113 117 118 117 119 113
 `);
 // 布布的两侧脸颊延伸到胸口，脸的下缘留开。
-const bubuHead = new Path2D(`
+const cheekContour = `
   M 78 149 C 54 147 41 136 48 111
   C 45 88 49 69 59 55 C 71 35 94 25 117 25
   C 146 24 169 35 183 54 C 194 71 199 93 196 111
   C 202 135 191 146 166 149
-`);
-const bubuChin = new Path2D('M 166 149 C 145 152 99 152 78 149');
+`;
+const chinCurve = 'C 145 152 99 152 78 149';
+const bubuHead = new Path2D(cheekContour);
+const bubuChin = new Path2D('M 166 149 ' + chinCurve);
+const yierFrontHead = new Path2D(cheekContour + chinCurve + ' Z');
 const nearEarX = 173;
 const nearEarTilt = 0.35;
 const earFurRadiusX = 13;
@@ -121,7 +124,7 @@ function drawBubuEar(ctx: CanvasRenderingContext2D, x: number, tilt: number): vo
 
 function drawHead(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null,
-  bothExtended: number, neckLift: number, character: Character,
+  bothExtended: number, neckLift: number, character: Character, facing: Facing,
 ): void {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
@@ -131,27 +134,35 @@ function drawHead(
   const leftTurn = leftKeyReach * (1 - 0.48 * rightReach);
   const leftPress = left.pressDepth * (1 - 0.48 * rightReach);
   const dip = Math.max(leftKeyReach, 0.2 * left.mouseReach, rightDip);
+  const centered = facing === 'center';
+  const lookingDown = facing !== 'left';
   const headDrop = Math.max(3 * leftKeyReach, 1.2 * left.mouseReach, rightReach * mix(0.7, 5.8, right?.headDip ?? 0));
   const rightForward = right?.forwardReach ?? 0;
   const lean = 4 * Math.max(left.forwardReach, rightForward) + 2 * Math.min(left.forwardReach, rightForward);
   const pressDrop = 1.5 * Math.max(left.pressDepth, 0.53 * rightPress);
   // 双爪伸出时由躯干撑高颈部。触键时头仍然会跟着按键深度轻点。
   const pairedNod = 1 + 1.4 * Math.max(left.forwardReach, rightForward) + 0.8 * Math.max(left.pressDepth, rightPress);
-  const drop = mix(headDrop + lean + pressDrop, pairedNod, bothExtended) - neckLift;
+  const keyNod = lookingDown ? 2 * Math.max(leftKeyReach, rightReach) : 0;
+  const drop = mix(headDrop + lean + pressDrop, pairedNod, bothExtended) - neckLift + keyNod;
   // 右爪敲近键时只轻点头，越往外够才略微侧转，颈部仍贴着身体。
   const angle = -0.035 * leftTurn - 0.018 * leftPress + 0.021 * rightTurn + 0.005 * rightPress * (right?.headTurn ?? 0);
   ctx.save();
   const m = new DOMMatrix().translate(120 - 10 * leftTurn + 3.5 * rightTurn, 145 + drop)
     .rotate(angle * 180 / Math.PI).translate(-120, -145);
   ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+  if (facing === 'right') {
+    ctx.translate(244, 0);
+    ctx.scale(-1, 1);
+  }
   const isBubu = character === '布布';
-  const outline = isBubu ? bubuHead : head;
+  const outline = isBubu ? bubuHead : centered ? yierFrontHead : head;
   if (isBubu) {
-    drawBubuEar(ctx, 66, -0.32);
-    drawBubuEar(ctx, nearEarX, nearEarTilt);
+    drawBubuEar(ctx, centered ? 69 : 66, -0.32);
+    drawBubuEar(ctx, centered ? 175 : nearEarX, centered ? 0.32 : nearEarTilt);
   } else {
     ctx.fillStyle = ink;
-    oval(ctx, 67, 41, 15.2, 15.8, -0.32);
+    oval(ctx, centered ? 69 : 67, 41, centered ? 15.6 : 15.2, 15.8, -0.32);
+    if (centered) oval(ctx, 175, 41, 15.6, 15.8, 0.32);
   }
 
   ctx.fillStyle = colors[character].fur;
@@ -159,12 +170,18 @@ function drawHead(
   ctx.save();
   ctx.clip(outline);
   ctx.fillStyle = colors[character].blush;
-  oval(ctx, 56.5, 128, 14.2, 14.8, -0.19);
-  oval(ctx, 155.5, 130.5, 14.7, 14.6);
+  const blushDrop = lookingDown ? 2.5 : 0;
+  if (centered) {
+    oval(ctx, 72.5, 129.5 + blushDrop, 14.5, 14.7);
+    oval(ctx, 171.5, 129.5 + blushDrop, 14.5, 14.7);
+  } else {
+    oval(ctx, 56.5, 128 + blushDrop, 14.2, 14.8, -0.19);
+    oval(ctx, 155.5, 130.5 + blushDrop, 14.7, 14.6);
+  }
   ctx.restore();
   if (isBubu) {
     ctx.save();
-    ctx.clip(bubuHeadStrokeClip, 'evenodd');
+    if (!centered) ctx.clip(bubuHeadStrokeClip, 'evenodd');
     ctx.stroke(outline);
     // 下巴描边只露在胸口和手臂没有遮住的地方。
     ctx.globalCompositeOperation = 'destination-over';
@@ -176,10 +193,11 @@ function drawHead(
   }
 
   ctx.fillStyle = ink;
-  if (!isBubu) oval(ctx, 173, 40, 16.6, 16.1, 0.35);
-  ctx.translate(-2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn, 2.5 * dip);
-  oval(ctx, 84.5, 108.5, 6.9, 7.2);
-  oval(ctx, 137.5, 109.5, 7.1, 7.2);
+  if (!isBubu && !centered) oval(ctx, 173, 40, 16.6, 16.1, 0.35);
+  const faceDrop = 2.5 * dip + (lookingDown ? 6 : 0);
+  ctx.translate(centered ? 11 : -2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn, faceDrop);
+  oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
+  oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
   ctx.lineWidth = 2.9;
   ctx.stroke(smile);
   ctx.restore();
@@ -431,7 +449,7 @@ function applyBearStyle(ctx: CanvasRenderingContext2D, transform: DOMMatrix, cha
 
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
-  pressDepths: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition, character: Character,
+  pressDepths: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition, character: Character, facing: Facing,
 ): void {
   const leftReach = smoothStep(leftMotion?.swing ?? 0);
   const rightReach = smoothStep(rightMotion?.swing ?? 0);
@@ -483,6 +501,6 @@ export function drawBearScene(
   ctx.save();
   applyBearStyle(ctx, bodyTransform, character);
   drawPaws(ctx, left, right, true);
-  drawHead(ctx, left, right, bothExtended, neckLift, character);
+  drawHead(ctx, left, right, bothExtended, neckLift, character, facing);
   ctx.restore();
 }
