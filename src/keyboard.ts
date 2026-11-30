@@ -1,13 +1,10 @@
-interface KeyFill {
-  released: string;
-  pressed: string;
-}
+type KeyColor = 'base' | 'primary' | 'secondary' | 'accent';
 
 interface Key {
   label: string;
   code: string;
   units?: number;
-  fill?: KeyFill;
+  fill?: KeyColor;
 }
 
 export interface KeyPlacement extends Omit<Key, 'units'> {
@@ -17,11 +14,22 @@ export interface KeyPlacement extends Omit<Key, 'units'> {
   hand: 'left' | 'right';
 }
 
-const ink = '#58342c';
-const ivory = { released: '#fffdf6', pressed: '#e0d1c4' };
-const pink = { released: '#efb1c0', pressed: '#de93a6' };
-const blue = { released: '#b7dfdf', pressed: '#87cacb' };
-const apricot = { released: '#f2cc9a', pressed: '#e5b57f' };
+const palettes = {
+  一二: {
+    ink: '#58342c', frame: '#edc584', deck: '#f7e7da', side: '#e7d7ca',
+    base: { released: '#fffdf6', pressed: '#e0d1c4' },
+    primary: { released: '#efb1c0', pressed: '#de93a6' },
+    secondary: { released: '#b7dfdf', pressed: '#87cacb' },
+    accent: { released: '#f2cc9a', pressed: '#e5b57f' },
+  },
+  布布: {
+    ink: '#343434', frame: '#929292', deck: '#cccccc', side: '#ababab',
+    base: { released: '#eeeeee', pressed: '#cccccc' },
+    primary: { released: '#b4b4b4', pressed: '#999999' },
+    secondary: { released: '#d2d2d2', pressed: '#b5b5b5' },
+    accent: { released: '#c2c2c2', pressed: '#a2a2a2' },
+  },
+};
 
 const punctuationCodes: Record<string, string> = {
   '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight',
@@ -39,28 +47,28 @@ function keys(labels: string): Key[] {
 // 更换颜色或键名无需改坐标，行尾的键也能与底座对齐。
 const rows: readonly (readonly Key[])[] = [
   [
-    { label: 'Esc', code: 'Escape', fill: pink }, ...keys('1234567890-='),
+    { label: 'Esc', code: 'Escape', fill: 'primary' }, ...keys('1234567890-='),
     { label: 'Backspace', code: 'Backspace', units: 2 },
   ],
   [
-    { label: 'Tab', code: 'Tab', units: 1.5 }, { label: 'Q', code: 'KeyQ' }, { label: 'W', code: 'KeyW', fill: blue },
+    { label: 'Tab', code: 'Tab', units: 1.5 }, { label: 'Q', code: 'KeyQ' }, { label: 'W', code: 'KeyW', fill: 'secondary' },
     ...keys('ERTYUIOP[]'), { label: '\\', code: 'Backslash', units: 1.5 },
   ],
   [
-    { label: 'Caps', code: 'CapsLock', units: 1.75 }, { label: 'A', code: 'KeyA', fill: blue },
-    { label: 'S', code: 'KeyS', fill: pink }, ...keys('DF'), { label: 'G', code: 'KeyG', fill: apricot },
-    ...keys("HJKL;'"), { label: 'Enter', code: 'Enter', units: 2.25, fill: pink },
+    { label: 'Caps', code: 'CapsLock', units: 1.75 }, { label: 'A', code: 'KeyA', fill: 'secondary' },
+    { label: 'S', code: 'KeyS', fill: 'primary' }, ...keys('DF'), { label: 'G', code: 'KeyG', fill: 'accent' },
+    ...keys("HJKL;'"), { label: 'Enter', code: 'Enter', units: 2.25, fill: 'primary' },
   ],
   [
-    { label: 'Shift', code: 'ShiftLeft', units: 2.25, fill: pink }, ...keys('ZXCVBNM,./'),
-    { label: 'Shift', code: 'ShiftRight', units: 1.75 }, { label: '↑', code: 'ArrowUp', fill: blue },
+    { label: 'Shift', code: 'ShiftLeft', units: 2.25, fill: 'primary' }, ...keys('ZXCVBNM,./'),
+    { label: 'Shift', code: 'ShiftRight', units: 1.75 }, { label: '↑', code: 'ArrowUp', fill: 'secondary' },
   ],
   [
     { label: 'Ctrl', code: 'ControlLeft', units: 1.25 }, { label: 'Win', code: 'MetaLeft', units: 1.25 },
-    { label: 'Alt', code: 'AltLeft', units: 1.25 }, { label: '空格', code: 'Space', units: 6.25, fill: pink },
+    { label: 'Alt', code: 'AltLeft', units: 1.25 }, { label: '空格', code: 'Space', units: 6.25, fill: 'primary' },
     { label: 'Alt', code: 'AltRight', units: 1.25 }, { label: 'Fn', code: 'Fn', units: 0.75 },
-    { label: '←', code: 'ArrowLeft', fill: blue }, { label: '↓', code: 'ArrowDown', fill: blue },
-    { label: '→', code: 'ArrowRight', fill: blue },
+    { label: '←', code: 'ArrowLeft', fill: 'secondary' }, { label: '↓', code: 'ArrowDown', fill: 'secondary' },
+    { label: '→', code: 'ArrowRight', fill: 'secondary' },
   ],
 ];
 
@@ -127,29 +135,31 @@ function roundedBox(
   ctx.roundRect(x, y, width, height, radius);
   ctx.fillStyle = fill;
   ctx.fill();
-  ctx.strokeStyle = ink;
   ctx.lineWidth = lineWidth;
   ctx.stroke();
 }
 
-export function drawKeyboard(ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>): void {
+export function drawKeyboard(
+  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
+): void {
+  const palette = palettes[character];
   ctx.save();
   ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
   ctx.lineJoin = 'round';
+  ctx.strokeStyle = palette.ink;
 
-  // 下层暖黄色的框表现机身侧面，上层浅奶色带出五排键帽的深色边线。
-  roundedBox(ctx, 0, 6, deckWidth, deckHeight, 15, '#edc584', 3.6);
-  roundedBox(ctx, 0, 0, deckWidth, deckHeight, 15, '#f7e7da', 3.2);
+  roundedBox(ctx, 0, 6, deckWidth, deckHeight, 15, palette.frame, 3.6);
+  roundedBox(ctx, 0, 0, deckWidth, deckHeight, 15, palette.deck, 3.2);
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const key of positions) {
     const pressed = capDepth * (pressDepths.get(key) ?? 0);
     // 键帽侧壁的位置固定，上表面和字一起下移。按到底时露出的侧壁消失。
-    roundedBox(ctx, key.x, key.y + capDepth, key.width, keyHeight, 5, '#e7d7ca', 1.5);
-    const fill = key.fill ?? ivory;
+    roundedBox(ctx, key.x, key.y + capDepth, key.width, keyHeight, 5, palette.side, 1.5);
+    const fill = palette[key.fill ?? 'base'];
     roundedBox(ctx, key.x, key.y + pressed, key.width, keyHeight, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
-    ctx.fillStyle = ink;
+    ctx.fillStyle = palette.ink;
     ctx.font = `700 ${key.label.length > 1 ? 9 : 12}px system-ui, sans-serif`;
     ctx.fillText(key.label, key.x + key.width / 2, key.y + pressed + keyHeight / 2 + 0.5);
   }

@@ -384,15 +384,29 @@ function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bot
   return poseCenterReach(pose, x, key.y, bothExtended);
 }
 
-function liftShoulder(pose: PawPose, neckLift: number): PawPose {
-  if (!neckLift) return pose;
-  return {
-    ...pose,
-    // 外轮廓从下巴后方起笔，抬高颈部时肩根仍藏在头部后面。
-    shoulder: { x: pose.shoulder.x + 0.48 * neckLift, y: pose.shoulder.y - 1.4 * neckLift },
-    outerControl: { x: pose.outerControl.x + 0.15 * neckLift, y: pose.outerControl.y - 0.45 * neckLift },
-    chest: { ...pose.chest, y: pose.chest.y - neckLift },
-  };
+function positionShoulder(pose: PawPose, neckLift: number, frontOverlap = 0): void {
+  // 每帧的爪姿独立生成。先让肩根随颈部抬起，再确定胸前的轮廓。
+  pose.shoulder.x += 0.48 * neckLift;
+  pose.shoulder.y -= 1.4 * neckLift;
+  pose.outerControl.x += 0.15 * neckLift;
+  pose.outerControl.y -= 0.45 * neckLift;
+  pose.chest.y -= neckLift;
+  if (!frontOverlap) return;
+  // 镜像爪的 x 朝胸口增大。身侧藏在爪后，手臂的内线在胸前单独收笔。
+  const shoulder = { x: 76, y: 145 - neckLift };
+  const innerShoulder = { x: 94, y: 157 - neckLift };
+  const angle = Math.atan2(86 - pose.palm.x, Math.max(10, pose.palm.y - shoulder.y));
+  const across = { x: Math.cos(angle), y: Math.sin(angle) };
+  const innerPalm = offset(pose.palm, across, pose.palmRadius);
+  const outerPalm = offset(pose.palm, across, -pose.palmRadius);
+  const innerGuide = mixPoint(innerShoulder, innerPalm, 0.45);
+  innerGuide.y += 2;
+  pose.innerShoulder = mixPoint(pose.innerShoulder ?? pose.armpit, innerShoulder, frontOverlap);
+  pose.armpit = mixPoint(pose.armpit, { x: 72, y: 143 - neckLift }, frontOverlap);
+  pose.innerControl = mixPoint(pose.innerControl, innerGuide, frontOverlap);
+  pose.shoulder = mixPoint(pose.shoulder, shoulder, frontOverlap);
+  pose.outerControl = mixPoint(pose.outerControl, mixPoint(shoulder, outerPalm, 0.45), frontOverlap);
+  pose.angle = mix(pose.angle, angle, frontOverlap);
 }
 
 function drawPaws(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, above: boolean): void {
@@ -429,12 +443,27 @@ export function drawBearScene(
   // 上身绕坐姿下方倾向鼠标，双爪用新坐标换算落点，仍能对准鼠标和键帽。
   const lean = mouseReach * (1 - 0.18 * rightReach);
   const towardMouse = 15 + (mouseHome.x - mouse.x) * 0.25;
-  const bodyTransform = lean > 0 ? bearToScene
+  let bodyTransform = lean > 0 ? bearToScene
     .translate(-towardMouse * lean, (1.6 + (mouse.y - mouseHome.y) * 0.1) * lean)
     .translate(120, 172).rotate(-6 * lean).translate(-120, -172) : bearToScene;
-  const toBear = lean > 0 ? bodyTransform.inverse() : sceneToBear;
-  const left = liftShoulder(posePaw(leftMotion, leftReach, false, bothExtended, toBear), neckLift);
-  const right = rightMotion ? liftShoulder(posePaw(rightMotion, rightReach, true, bothExtended, toBear), neckLift) : null;
+  let frontOverlap = 0;
+  if (rightMotion) {
+    // 够右上角时重心先跟向键帽，避免前爪从脸颊下方横拉出去。
+    const target = sceneToBear.transformPoint(rightMotion.aim);
+    const outward = smoothStep((target.x - 161) / 47);
+    const backRow = 1 - smoothStep((target.y - 190) / 24);
+    frontOverlap = smoothStep((target.x - 145) / 30) * backRow * smoothStep((rightReach - 0.12) / 0.5);
+    const shift = rightReach * outward * backRow * (1 - 0.45 * leftReach);
+    if (shift > 0) {
+      bodyTransform = bodyTransform.translate(16 * shift, 0)
+        .translateSelf(120, 195).rotateSelf(4 * shift).translateSelf(-120, -195);
+    }
+  }
+  const toBear = bodyTransform === bearToScene ? sceneToBear : bodyTransform.inverse();
+  const left = posePaw(leftMotion, leftReach, false, bothExtended, toBear);
+  const right = rightMotion ? posePaw(rightMotion, rightReach, true, bothExtended, toBear) : null;
+  positionShoulder(left, neckLift);
+  if (right) positionShoulder(right, neckLift, frontOverlap);
 
   ctx.save();
   applyBearStyle(ctx, bodyTransform, character);
@@ -448,7 +477,7 @@ export function drawBearScene(
   ctx.restore();
 
   // 前爪抬离后沿后再切到键盘前方，收手时沿同一路径回到键盘后。
-  drawKeyboard(ctx, pressDepths);
+  drawKeyboard(ctx, pressDepths, character);
   drawMouse(ctx, mouse);
 
   ctx.save();
