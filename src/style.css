@@ -101,3 +101,57 @@ h1 {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+:root.desktop-pet,
+.desktop-pet #bear-scene {
+  background: transparent;
+}
+
+.desktop-pet body {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  user-select: none;
+}
+
+.desktop-pet .bear-app {
+  width: 100vw;
+  max-width: none;
+}
+
+.desktop-pet #bear-scene {
+  height: 100vh;
+  border-radius: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.desktop-pet h1,
+.desktop-pet .bear-hint,
+.desktop-pet .scene-header[hidden] {
+  display: none;
+}
+
+.desktop-pet .scene-header {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  gap: 6px;
+  flex-wrap: nowrap;
+  padding: 4px;
+  border-radius: 12px;
+  background: #fdfdfc;
+  box-shadow: 0 2px 8px #412b2433;
+}
+
+#close-pet {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #f2ebe5;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}

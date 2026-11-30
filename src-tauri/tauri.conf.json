@@ -10,7 +10,25 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "YIERBUBU" }]
+    "withGlobalTauri": true,
+    "windows": [{
+      "label": "main",
+      "title": "YIERBUBU",
+      "width": 336,
+      "height": 280,
+      "resizable": false,
+      "transparent": true,
+      "decorations": false,
+      "shadow": false,
+      "alwaysOnTop": true
+    }],
+    "security": {
+      "capabilities": [{
+        "identifier": "desktop-pet",
+        "windows": ["main"],
+        "permissions": ["core:window:allow-start-dragging", "core:window:allow-close", "core:event:allow-listen", "core:event:allow-unlisten"]
+      }]
+    }
   },
   "bundle": {
     "active": false,

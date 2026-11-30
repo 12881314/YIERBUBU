@@ -9,6 +9,25 @@ const changeKeySeconds = 0.06;
 const mouseIdleDelayMs = 350;
 const keyReleaseForMouse = 0.38;
 
+type PetAction =
+  | { kind: 'key'; code: string; down: boolean }
+  | { kind: 'mouse'; dx: number; dy: number }
+  | { kind: 'reset' };
+
+interface PetWindow {
+  startDragging(): Promise<void>;
+  close(): Promise<void>;
+  listen(event: 'pet-input', callback: (event: { payload: PetAction }) => void): Promise<() => void>;
+}
+
+declare global {
+  interface Window {
+    __TAURI__?: { window: { getCurrentWindow(): PetWindow } };
+  }
+}
+
+const petWindow = window.__TAURI__?.window.getCurrentWindow();
+
 interface KeyMotion {
   key: KeyPlacement;
   holds: number;
@@ -98,6 +117,28 @@ function startBearScene(
   characters: HTMLFieldSetElement,
 ): void {
   let character = syncCharacter();
+  const header = characters.closest('header')!;
+  if (petWindow) {
+    document.documentElement.classList.add('desktop-pet');
+    header.hidden = true;
+    const close = document.querySelector<HTMLButtonElement>('#close-pet')!;
+    close.hidden = false;
+    close.addEventListener('click', () => void petWindow.close());
+    canvas.tabIndex = 0;
+    canvas.title = '拖动角色移动桌宠，右键打开菜单';
+    canvas.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      header.hidden = !header.hidden;
+      if (header.hidden) canvas.focus();
+      else characters.querySelector<HTMLInputElement>('input:checked')?.focus();
+    });
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !header.hidden) {
+        header.hidden = true;
+        canvas.focus();
+      }
+    });
+  }
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
@@ -105,6 +146,7 @@ function startBearScene(
   const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
   const right: HandMotion = { ...left };
   let pointer: MousePosition | null = null;
+  let nativeMouse = false;
   let mouseIdleTimer: number | undefined;
   const mouse = { ...mouseHome };
   let frameId: number | null = null;
@@ -246,6 +288,7 @@ function startBearScene(
   }
 
   window.addEventListener('keydown', (event) => {
+    if (event.target instanceof HTMLButtonElement) return;
     if (event.target instanceof HTMLInputElement && characters.contains(event.target)
       && (event.code === 'Space' || event.code.startsWith('Arrow'))) return;
     const key = keyForCode(event.code);
@@ -267,40 +310,48 @@ function startBearScene(
     mouseIdleTimer = undefined;
   }
 
-  window.addEventListener('pointermove', (event) => {
-    if (event.pointerType !== 'mouse') return;
-    const next = { x: event.clientX, y: event.clientY };
-    if (pointer && next.x === pointer.x && next.y === pointer.y) return;
-    if (pointer && !keyForMousePaw(true)) {
+  function moveMouse(deltaX: number, deltaY: number): void {
+    if (!keyForMousePaw(true)) {
       // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围。
-      const dx = (next.x - pointer.x) * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
-      const dy = (next.y - pointer.y) * scene.height / Math.max(1, canvas.clientHeight) * 0.18;
+      const dx = deltaX * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
+      const dy = deltaY * scene.height / Math.max(1, canvas.clientHeight) * 0.18;
       mouse.x = Math.max(mouseHome.x - 10, Math.min(mouseHome.x + 10, mouse.x + dx));
       mouse.y = Math.max(mouseHome.y - 12, Math.min(mouseHome.y + 12, mouse.y + dy));
     }
-    pointer = next;
     window.clearTimeout(mouseIdleTimer);
     mouseIdleTimer = window.setTimeout(() => {
       mouseIdleTimer = undefined;
       scheduleMotion();
     }, mouseIdleDelayMs);
     scheduleMotion();
+  }
+
+  window.addEventListener('pointermove', (event) => {
+    if (nativeMouse || event.pointerType !== 'mouse') return;
+    const next = { x: event.clientX, y: event.clientY };
+    if (pointer && next.x === pointer.x && next.y === pointer.y) return;
+    moveMouse(pointer ? next.x - pointer.x : 0, pointer ? next.y - pointer.y : 0);
+    pointer = next;
   });
 
   document.documentElement.addEventListener('pointerleave', (event) => {
-    if (event.pointerType !== 'mouse' || !pointer) return;
+    if (nativeMouse || event.pointerType !== 'mouse' || !pointer) return;
     resetPointer();
     scheduleMotion();
   });
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
+    if (petWindow) header.hidden = true;
     const box = canvas.getBoundingClientRect();
     const key = keyAtPoint(
       (event.clientX - box.left) * scene.width / box.width,
       (event.clientY - box.top) * scene.height / box.height,
     );
-    if (!key) return;
+    if (!key) {
+      if (petWindow && event.isPrimary) void petWindow.startDragging();
+      return;
+    }
     canvas.setPointerCapture(event.pointerId);
     hold(`pointer:${event.pointerId}`, key);
   });
@@ -319,6 +370,25 @@ function startBearScene(
   }
 
   window.addEventListener('blur', resetInput);
+  if (petWindow) {
+    void petWindow.listen('pet-input', ({ payload }) => {
+      if (document.hidden) return;
+      if (payload.kind === 'mouse') {
+        nativeMouse = true;
+        moveMouse(payload.dx, payload.dy);
+      } else if (payload.kind === 'reset') {
+        resetInput();
+      } else if (!document.hasFocus()) {
+        // 聚焦时由页面处理键盘，让角色菜单继续使用原生键盘导航。
+        const key = keyForCode(payload.code);
+        if (!key) return;
+        const source = `background:${payload.code}`;
+        if (payload.down) hold(source, key);
+        else release(source);
+      }
+    });
+    window.addEventListener('focus', resetInput);
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) resetInput();
   });

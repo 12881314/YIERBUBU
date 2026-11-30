@@ -9,5 +9,9 @@ tauri-build = { version = "=2.7.6", features = [] }
 [dependencies]
 tauri = { version = "=2.12.7", features = [] }
 
+[target.'cfg(windows)'.dependencies]
+tauri-runtime-wry = "=2.12.5"
+serde = { version = "1", features = ["derive"] }
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
