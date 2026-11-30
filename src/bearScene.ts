@@ -28,6 +28,21 @@ export interface PawMotion {
   mouseGrip?: number;
 }
 
+export interface HeadRubMotion extends Point {
+  amount: number;
+}
+
+export interface HeadHitArea {
+  path: Path2D;
+  transform: DOMMatrix;
+}
+
+interface HeadPaths {
+  outline: Path2D;
+  cheeks: Path2D;
+  chin: Path2D;
+}
+
 interface PawPose {
   palm: Point;
   shoulder: Point;
@@ -61,17 +76,51 @@ function smoothStep(value: number): number {
   return t * t * (3 - 2 * t);
 }
 
-// 脸沿用站姿 GIF 的宽下巴和轻微不对称的两侧，五官和轮廓共用一组坐标。
-const head = new Path2D(`
-  M 49 111 C 46 91 49 72 58 57
-  C 70 36 92 26 117 26
-  C 148 25 170 35 183 55
-  C 194 71 199 92 195 113
-  C 192 129 184 140 169 145
-  C 155 150 132 151 111 151
-  C 90 151 69 149 57 142
-  C 47 137 44 125 49 111 Z
-`);
+function makeHeadPaths(segments: readonly number[][]): HeadPaths {
+  const cheeks = `M ${segments[0].join(' ')} C ${segments.slice(1, -2).flat().join(' ')}`;
+  const chinStart = segments[segments.length - 3].slice(-2).join(' ');
+  const chin = ` C ${segments.slice(-2).flat().join(' ')}`;
+  return {
+    outline: new Path2D(cheeks + chin + ' Z'),
+    cheeks: new Path2D(cheeks),
+    chin: new Path2D(`M ${chinStart}${chin}`),
+  };
+}
+
+// 揉头时共用一二的侧脸。最后两段曲线单独绘制，让布布的下巴线接到肩部。
+const sideHeadSegments = [
+  [57, 142],
+  [47, 137, 44, 125, 49, 111],
+  [46, 91, 49, 72, 58, 57],
+  [70, 36, 92, 26, 117, 26],
+  [148, 25, 170, 35, 183, 55],
+  [194, 71, 199, 92, 195, 113],
+  [192, 129, 184, 140, 169, 145],
+  [155, 150, 132, 151, 111, 151],
+  [90, 151, 69, 149, 57, 142],
+];
+const bubuHeadSegments = [
+  [78, 149],
+  [54, 147, 41, 136, 48, 111],
+  [45, 88, 49, 69, 59, 55],
+  [71, 35, 94, 25, 117, 25],
+  [146, 24, 169, 35, 183, 54],
+  [194, 71, 199, 93, 196, 111],
+  [202, 135, 191, 146, 166, 149],
+  [155.5, 150.5, 138.75, 151.25, 122, 151.25],
+  [105.25, 151.25, 88.5, 150.5, 78, 149],
+];
+const sideHead = makeHeadPaths(sideHeadSegments);
+const bubuHead = makeHeadPaths(bubuHeadSegments);
+
+function bubuHeadWhileRubbing(amount: number): HeadPaths {
+  if (amount === 0) return bubuHead;
+  if (amount === 1) return sideHead;
+  return makeHeadPaths(bubuHeadSegments.map((values, segment) =>
+    values.map((value, coordinate) => mix(value, sideHeadSegments[segment][coordinate], amount)),
+  ));
+}
+
 const collar = new Path2D(`
   M 74 145 Q 118 157 167 145 Q 154 154 126 156
   C 130 161 127 168 121 168 C 117 168 114 165 113 162
@@ -80,17 +129,6 @@ const collar = new Path2D(`
 const smile = new Path2D(`
   M 103 113 C 104 117 109 117 111 113 C 113 117 118 117 119 113
 `);
-// 布布的两侧脸颊延伸到胸口，脸的下缘留开。
-const cheekContour = `
-  M 78 149 C 54 147 41 136 48 111
-  C 45 88 49 69 59 55 C 71 35 94 25 117 25
-  C 146 24 169 35 183 54 C 194 71 199 93 196 111
-  C 202 135 191 146 166 149
-`;
-const chinCurve = 'C 145 152 99 152 78 149';
-const bubuHead = new Path2D(cheekContour);
-const bubuChin = new Path2D('M 166 149 ' + chinCurve);
-const yierFrontHead = new Path2D(cheekContour + chinCurve + ' Z');
 const nearEarX = 173;
 const nearEarTilt = 0.35;
 const earFurRadiusX = 13;
@@ -99,6 +137,40 @@ const earFurRadiusY = 13.5;
 const bubuHeadStrokeClip = new Path2D();
 bubuHeadStrokeClip.rect(0, 0, 240, 200);
 bubuHeadStrokeClip.ellipse(nearEarX, 40, earFurRadiusX, earFurRadiusY, nearEarTilt, 0, Math.PI * 2);
+
+function headWithEars(outline: Path2D, leftEar: number, rightEar: number): Path2D {
+  const path = new Path2D(outline);
+  for (const x of [leftEar, rightEar]) {
+    const ear = new Path2D();
+    ear.ellipse(x, 40, 16.5, 16.5, x === leftEar ? -0.32 : nearEarTilt, 0, Math.PI * 2);
+    path.addPath(ear);
+  }
+  return path;
+}
+
+const frontHeadHitArea = headWithEars(bubuHead.outline, 69, 175);
+const sideHeadHitArea = headWithEars(sideHead.outline, 67, nearEarX);
+const bubuSideHitArea = headWithEars(bubuHead.outline, 66, nearEarX);
+
+const rubPaw = new Path2D(`
+  M -34 -20 C -24 -18 -13 -14 -5 -13
+  C 1 -12 6 -14 10 -13 C 15 -12 15 -9 13 -6
+  C 11 -3 16 -3 17 0 C 20 4 16 6 13 8
+  C 11 10 16 12 15 16 C 14 19 10 19 6 19
+  C 3 19 4 24 0 25 C -4 26 -8 22 -13 22
+  C -20 22 -26 23 -34 24
+`);
+const rubEyes = new Path2D(`
+  M 66.6 97.7 C 70.1 97.5 74.4 98.8 77.8 100.3
+  Q 79.1 101.1 77.8 101.9 C 74.6 103.4 70.4 104.5 67.3 104.1
+  Q 66.3 103.9 67.3 103.2 L 71.7 101.3 L 66.6 99
+  Q 65.6 98.2 66.6 97.7 Z
+  M 130.4 97.9 C 126.8 97.5 122.5 98.5 118.6 100.2
+  Q 117.2 101 118.6 101.8 C 122 103.2 126 104.3 129.3 103.9
+  Q 130.3 103.6 129.3 103 L 125.1 101.1 L 130.5 99
+  Q 131.5 98.2 130.4 97.9 Z
+`);
+const rubMouth = new Path2D('M 94 106.8 C 96 104.7 98.5 104.7 100.6 106.7');
 
 function oval(
   ctx: CanvasRenderingContext2D,
@@ -122,10 +194,33 @@ function drawBubuEar(ctx: CanvasRenderingContext2D, x: number, tilt: number): vo
   oval(ctx, x, 41, 9.5, 10, tilt);
 }
 
+function drawRubbingPaw(ctx: CanvasRenderingContext2D, rub: HeadRubMotion, character: Character): void {
+  const pawColor = character === '布布' ? colors.一二.fur : '#dba88e';
+  ctx.save();
+  ctx.globalAlpha *= rub.amount;
+  ctx.translate(77 + rub.x * 0.09 - rub.y * 0.06 - 6 * (1 - rub.amount), 43 + rub.y * 0.12);
+  ctx.rotate(-0.1 + rub.y * 0.0035 - rub.x * 0.001);
+  ctx.scale(1, 0.76 + rub.y * 0.0013);
+  // 只保留贴着额头的爪尖和一小段斜向前臂，淡出截短的腕部。
+  const fill = ctx.createLinearGradient(-34, 0, -23, 0);
+  fill.addColorStop(0, `${pawColor}00`);
+  fill.addColorStop(1, pawColor);
+  const edge = ctx.createLinearGradient(-34, 0, -23, 0);
+  edge.addColorStop(0, `${ink}00`);
+  edge.addColorStop(1, ink);
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 2.6;
+  ctx.fill(rubPaw);
+  ctx.stroke(rubPaw);
+  ctx.restore();
+}
+
 function drawHead(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null,
-  bothExtended: number, neckLift: number, character: Character, facing: Facing,
-): void {
+  bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
+  bodyPaths: readonly Path2D[] | undefined,
+): HeadHitArea {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
   const rightDip = rightReach * mix(0.22, 0.78, right?.headDip ?? 0);
@@ -146,18 +241,27 @@ function drawHead(
   const drop = mix(headDrop + lean + pressDrop, pairedNod, bothExtended) - neckLift + keyNod;
   // 右爪敲近键时只轻点头，越往外够才略微侧转，颈部仍贴着身体。
   const angle = -0.035 * leftTurn - 0.018 * leftPress + 0.021 * rightTurn + 0.005 * rightPress * (right?.headTurn ?? 0);
+  const squeeze = rub.amount * clamp(0.30 + rub.y / 115, 0, 1);
+  const transform = new DOMMatrix().translateSelf(
+    120 + mix(-10 * leftTurn + 3.5 * rightTurn, -1.6, rub.amount) + rub.x * 0.13,
+    145 + mix(drop, -neckLift, rub.amount) + rub.y * 0.075,
+  ).rotateSelf((angle * (1 - rub.amount) + rub.x * 0.00065) * 180 / Math.PI)
+    .scaleSelf(1 + 0.014 * squeeze, 1 - 0.028 * squeeze).translateSelf(-120, -145);
+  if (facing === 'right') transform.translateSelf(244, 0).scaleSelf(-1, 1);
+
   ctx.save();
-  const m = new DOMMatrix().translate(120 - 10 * leftTurn + 3.5 * rightTurn, 145 + drop)
-    .rotate(angle * 180 / Math.PI).translate(-120, -145);
-  ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
-  if (facing === 'right') {
-    ctx.translate(244, 0);
-    ctx.scale(-1, 1);
-  }
+  ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
   const isBubu = character === '布布';
-  const outline = isBubu ? bubuHead : centered ? yierFrontHead : head;
+  const paths = centered ? bubuHead : isBubu ? bubuHeadWhileRubbing(rub.amount) : sideHead;
+  const { outline } = paths;
+  const bubuLeftEarX = mix(66, 67, rub.amount);
+  const hitPath = centered ? frontHeadHitArea
+    : paths === sideHead ? sideHeadHitArea
+    : paths === bubuHead ? bubuSideHitArea
+    : headWithEars(outline, bubuLeftEarX, nearEarX);
+  const hitArea = { path: hitPath, transform: ctx.getTransform() };
   if (isBubu) {
-    drawBubuEar(ctx, centered ? 69 : 66, -0.32);
+    drawBubuEar(ctx, centered ? 69 : bubuLeftEarX, -0.32);
     drawBubuEar(ctx, centered ? 175 : nearEarX, centered ? 0.32 : nearEarTilt);
   } else {
     ctx.fillStyle = ink;
@@ -171,22 +275,28 @@ function drawHead(
   ctx.clip(outline);
   ctx.fillStyle = colors[character].blush;
   const blushDrop = lookingDown ? 2.5 : 0;
+  const rubFaceY = rub.y * 0.045;
   if (centered) {
     oval(ctx, 72.5, 129.5 + blushDrop, 14.5, 14.7);
     oval(ctx, 171.5, 129.5 + blushDrop, 14.5, 14.7);
   } else {
-    oval(ctx, 56.5, 128 + blushDrop, 14.2, 14.8, -0.19);
-    oval(ctx, 155.5, 130.5 + blushDrop, 14.7, 14.6);
+    oval(ctx, mix(56.5, 53, rub.amount), mix(128 + blushDrop, 120, rub.amount) + rubFaceY, 14.2, 14.8, -0.19);
+    oval(ctx, mix(155.5, 144, rub.amount), mix(130.5 + blushDrop, 117, rub.amount) + rubFaceY, 14.7, 14.6);
   }
   ctx.restore();
   if (isBubu) {
     ctx.save();
     if (!centered) ctx.clip(bubuHeadStrokeClip, 'evenodd');
-    ctx.stroke(outline);
-    // 下巴描边只露在胸口和手臂没有遮住的地方。
-    ctx.globalCompositeOperation = 'destination-over';
-    ctx.stroke(bubuChin);
-    ctx.fill(bubuChin);
+    ctx.stroke(paths.cheeks);
+    // 下巴描边保持同一宽度，进入胸口或手臂的部分由身体轮廓裁掉。
+    const toHead = transform.inverse();
+    for (const body of bodyPaths ?? []) {
+      const outside = new Path2D();
+      outside.rect(0, 0, 240, 220);
+      outside.addPath(body, toHead);
+      ctx.clip(outside, 'evenodd');
+    }
+    ctx.stroke(paths.chin);
     ctx.restore();
   } else {
     ctx.stroke(outline);
@@ -194,16 +304,38 @@ function drawHead(
 
   ctx.fillStyle = ink;
   if (!isBubu && !centered) oval(ctx, 173, 40, 16.6, 16.1, 0.35);
-  const faceDrop = 2.5 * dip + (lookingDown ? 6 : 0);
-  ctx.translate(centered ? 11 : -2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn, faceDrop);
-  oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
-  oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
-  ctx.lineWidth = 2.9;
-  ctx.stroke(smile);
+  if (rub.amount < 1) {
+    ctx.save();
+    ctx.globalAlpha *= 1 - rub.amount;
+    ctx.translate(centered ? 11 : -2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn, 2.5 * dip + (lookingDown ? 6 : 0));
+    ctx.lineWidth = 2.9;
+    oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
+    oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
+    ctx.stroke(smile);
+    ctx.restore();
+  }
+  if (rub.amount > 0) {
+    ctx.save();
+    ctx.globalAlpha *= rub.amount;
+    ctx.translate(0, rubFaceY);
+    ctx.fill(rubEyes);
+    ctx.lineWidth = 1.65;
+    ctx.stroke(rubMouth);
+    ctx.restore();
+    drawRubbingPaw(ctx, rub, character);
+  }
   ctx.restore();
+  return hitArea;
 }
 
-function drawTorso(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, neckLift: number): void {
+function shoulderUnderHead(shoulder: Point, control: Point, overlap: number): Point {
+  const length = Math.hypot(shoulder.x - control.x, shoulder.y - control.y);
+  return mixPoint(shoulder, control, -overlap * Math.min(1, 15 / length));
+}
+
+function drawTorso(
+  ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, neckLift: number, overlap: number,
+): Path2D {
   const { armpit } = left;
   const edge = new Path2D();
   edge.moveTo(armpit.x, armpit.y);
@@ -216,9 +348,15 @@ function drawTorso(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose 
   } else {
     // 右爪没抬起时沿用坐姿原有的身侧轮廓。
     const rest = 1 - (left.reach - left.mouseReach);
+    const shoulder = { x: 157, y: 145 };
+    const shoulderControl = { x: 173 - 6 * rest, y: 148 + 2 * rest };
     edge.bezierCurveTo(155, 191, 158 - 8 * rest, 177 + 9 * rest, 158 - 11 * rest, 164 + 16 * rest);
     edge.bezierCurveTo(164 - 12 * rest, 172 + 15 * rest, 177 - 6 * rest, 171 + 16 * rest, 179 - 8 * rest, 163 + 14 * rest);
-    edge.bezierCurveTo(182 - 10 * rest, 155 + 10 * rest, 173 - 6 * rest, 148 + 2 * rest, 157, 145);
+    edge.bezierCurveTo(182 - 10 * rest, 155 + 10 * rest, shoulderControl.x, shoulderControl.y, shoulder.x, shoulder.y);
+    if (overlap > 0) {
+      const underHead = shoulderUnderHead(shoulder, shoulderControl, overlap);
+      edge.lineTo(underHead.x, underHead.y);
+    }
   }
 
   // 胸腹顶部与前爪相接的边缘藏在角色内部，只填色。
@@ -228,6 +366,7 @@ function drawTorso(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose 
   torso.bezierCurveTo(78, 153 - neckLift, armpit.x + 2, armpit.y - 5, armpit.x, armpit.y);
   ctx.fill(torso);
   ctx.stroke(edge);
+  return torso;
 }
 
 const palmRadius = 11.5;
@@ -293,7 +432,7 @@ function poseCenterReach(pose: PawPose, keyX: number, keyY: number, bothExtended
   };
 }
 
-function drawFrontPaw(ctx: CanvasRenderingContext2D, pose: PawPose): void {
+function drawFrontPaw(ctx: CanvasRenderingContext2D, pose: PawPose, overlap: number): Path2D {
   const { palm, shoulder, outerControl, innerShoulder = pose.armpit, innerControl, chest, angle, palmRadius, palmTangent } = pose;
   const acrossX = Math.cos(angle);
   const acrossY = Math.sin(angle);
@@ -307,7 +446,9 @@ function drawFrontPaw(ctx: CanvasRenderingContext2D, pose: PawPose): void {
   const tangentY = acrossX * palmTangent;
 
   const arm = new Path2D();
-  arm.moveTo(shoulder.x, shoulder.y);
+  const underHead = shoulderUnderHead(shoulder, outerControl, overlap);
+  arm.moveTo(underHead.x, underHead.y);
+  if (overlap > 0) arm.lineTo(shoulder.x, shoulder.y);
   arm.bezierCurveTo(outerControl.x, outerControl.y, outerX + tangentX, outerY - tangentY, outerX, outerY);
   // 圆掌和两侧轮廓相切。够键时肩线前移，掌的宽度和圆度保持一致。
   arm.arc(palm.x, palm.y, palmRadius, angle - Math.PI, angle, true);
@@ -319,6 +460,7 @@ function drawFrontPaw(ctx: CanvasRenderingContext2D, pose: PawPose): void {
   filledArm.closePath();
   ctx.fill(filledArm);
   ctx.stroke(arm);
+  return filledArm;
 }
 
 function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bothExtended: number, toBear: DOMMatrix): PawPose {
@@ -427,14 +569,27 @@ function positionShoulder(pose: PawPose, neckLift: number, frontOverlap = 0): vo
   pose.angle = mix(pose.angle, angle, frontOverlap);
 }
 
-function drawPaws(ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, above: boolean): void {
-  if ((left.reach >= crossover) === above) drawFrontPaw(ctx, left);
+const rightPawMirror = new DOMMatrix([-1, 0, 0, 1, 240, 0]);
+
+function drawPaws(
+  ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, above: boolean, overlap: number,
+  bodyPaths: Path2D[] | undefined,
+): void {
+  if ((left.reach >= crossover) === above) {
+    const paw = drawFrontPaw(ctx, left, overlap);
+    bodyPaths?.push(paw);
+  }
   if (right && (right.reach >= crossover) === above) {
     ctx.save();
     ctx.translate(240, 0);
     ctx.scale(-1, 1);
-    drawFrontPaw(ctx, right);
+    const paw = drawFrontPaw(ctx, right, overlap);
     ctx.restore();
+    if (bodyPaths) {
+      const mirrored = new Path2D();
+      mirrored.addPath(paw, rightPawMirror);
+      bodyPaths.push(mirrored);
+    }
   }
 }
 
@@ -449,8 +604,8 @@ function applyBearStyle(ctx: CanvasRenderingContext2D, transform: DOMMatrix, cha
 
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
-  pressDepths: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition, character: Character, facing: Facing,
-): void {
+  pressDepths: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition, character: Character, facing: Facing, rub: HeadRubMotion,
+): HeadHitArea {
   const leftReach = smoothStep(leftMotion?.swing ?? 0);
   const rightReach = smoothStep(rightMotion?.swing ?? 0);
   const mouseReach = leftReach * (leftMotion?.mouseGrip ?? 0);
@@ -482,14 +637,18 @@ export function drawBearScene(
   const right = rightMotion ? posePaw(rightMotion, rightReach, true, bothExtended, toBear) : null;
   positionShoulder(left, neckLift);
   if (right) positionShoulder(right, neckLift, frontOverlap);
+  const headFacing = rub.amount > 0 ? 'left' : facing;
+  // 头抬高时肩线向上延伸一小段，身体下方的轮廓仍沿用坐姿。
+  const shoulderOverlap = rub.amount * clamp(-rub.y / 55, 0, 1);
 
   ctx.save();
   applyBearStyle(ctx, bodyTransform, character);
-  drawTorso(ctx, left, right, neckLift);
-  drawPaws(ctx, left, right, false);
+  const torso = drawTorso(ctx, left, right, neckLift, shoulderOverlap);
+  const bodyPaths = character === '布布' ? [torso] : undefined;
+  drawPaws(ctx, left, right, false, shoulderOverlap, bodyPaths);
   if (character === '一二') {
     ctx.fillStyle = ink;
-    ctx.translate(0, -neckLift);
+    ctx.translate(rub.x * 0.065, -neckLift + Math.min(0, rub.y * 0.075));
     ctx.fill(collar);
   }
   ctx.restore();
@@ -500,7 +659,8 @@ export function drawBearScene(
 
   ctx.save();
   applyBearStyle(ctx, bodyTransform, character);
-  drawPaws(ctx, left, right, true);
-  drawHead(ctx, left, right, bothExtended, neckLift, character, facing);
+  drawPaws(ctx, left, right, true, shoulderOverlap, bodyPaths);
+  const headHitArea = drawHead(ctx, left, right, bothExtended, neckLift, character, headFacing, rub, bodyPaths);
   ctx.restore();
+  return headHitArea;
 }

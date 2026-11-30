@@ -1,13 +1,15 @@
 import './style.css';
 import { keyAtPoint, keyForCode, keyPoint, type Facing, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
-import { drawBearScene, scene, type Character, type PawMotion } from './bearScene';
+import { drawBearScene, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
 const changeKeySeconds = 0.06;
 const mouseIdleDelayMs = 350;
 const keyReleaseForMouse = 0.38;
+const headRubRadius = 78;
+const windowDragThreshold = 4;
 
 type PetAction =
   | { kind: 'key'; code: string; down: boolean }
@@ -16,7 +18,6 @@ type PetAction =
 
 interface PetWindow {
   startDragging(): Promise<void>;
-  close(): Promise<void>;
   listen(event: 'pet-input', callback: (event: { payload: PetAction }) => void): Promise<() => void>;
 }
 
@@ -45,6 +46,18 @@ interface HandMotion {
   pose: PawMotion | null;
   from: PawMotion | null;
   travel: number;
+}
+
+interface HeadRubGesture {
+  pointerId: number;
+  start: MousePosition;
+  offset: MousePosition;
+}
+
+interface PendingKeyTap {
+  pointerId: number;
+  start: MousePosition;
+  key: KeyPlacement;
 }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#bear-scene');
@@ -122,11 +135,8 @@ function startBearScene(
   if (petWindow) {
     document.documentElement.classList.add('desktop-pet');
     header.hidden = true;
-    const close = document.querySelector<HTMLButtonElement>('#close-pet')!;
-    close.hidden = false;
-    close.addEventListener('click', () => void petWindow.close());
     canvas.tabIndex = 0;
-    canvas.title = '拖动角色移动桌宠，右键打开菜单';
+    canvas.title = '按住头部揉一揉，拖动身体或键盘移动桌宠，右键打开菜单';
     canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       header.hidden = !header.hidden;
@@ -146,6 +156,10 @@ function startBearScene(
   const depths = new Map<KeyPlacement, number>();
   const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
   const right: HandMotion = { ...left };
+  const headRub: HeadRubMotion = { x: 0, y: 0, amount: 0 };
+  let headHitArea: HeadHitArea;
+  let headRubGesture: HeadRubGesture | null = null;
+  let pendingKeyTap: PendingKeyTap | null = null;
   let pointer: MousePosition | null = null;
   let nativeMouse = false;
   let mouseIdleTimer: number | undefined;
@@ -156,7 +170,7 @@ function startBearScene(
   function render(): void {
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
-    drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing);
+    headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing, headRub);
   }
 
   function syncCharacter(): Character {
@@ -166,6 +180,7 @@ function startBearScene(
   }
 
   characters.addEventListener('change', () => {
+    if (stopHeadRub()) scheduleMotion();
     character = syncCharacter();
     render();
     status.textContent = `已选择${character}`;
@@ -222,8 +237,16 @@ function startBearScene(
     }
     const leftMoving = updateHand(left, leftTarget, seconds);
     const rightMoving = updateHand(right, keyTarget(rightTarget), seconds);
+    const rubX = headRubGesture?.offset.x ?? 0;
+    const rubY = headRubGesture?.offset.y ?? 0;
+    const rubAmount = headRubGesture ? 1 : 0;
+    const rubBlend = immediate ? 1 : 1 - Math.exp(-(headRubGesture ? 24 : 16) * seconds);
+    headRub.x = approach(headRub.x, rubX, rubBlend, 0.1);
+    headRub.y = approach(headRub.y, rubY, rubBlend, 0.1);
+    headRub.amount = approach(headRub.amount, rubAmount, rubBlend, 0.006);
+    const headMoving = headRub.x !== rubX || headRub.y !== rubY || headRub.amount !== rubAmount;
     render();
-    return leftMoving || rightMoving || mouseMoving;
+    return leftMoving || rightMoving || mouseMoving || headMoving;
   }
 
   function animate(time: number): void {
@@ -294,7 +317,6 @@ function startBearScene(
   }
 
   window.addEventListener('keydown', (event) => {
-    if (event.target instanceof HTMLButtonElement) return;
     if (event.target instanceof HTMLInputElement && characters.contains(event.target)
       && (event.code === 'Space' || event.code.startsWith('Arrow'))) return;
     const key = keyForCode(event.code);
@@ -317,6 +339,7 @@ function startBearScene(
   }
 
   function moveMouse(deltaX: number, deltaY: number): void {
+    if (headRubGesture) return;
     if (!keyForMousePaw(true)) {
       // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围。
       const dx = deltaX * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
@@ -333,7 +356,33 @@ function startBearScene(
   }
 
   window.addEventListener('pointermove', (event) => {
-    if (nativeMouse || event.pointerType !== 'mouse') return;
+    if (event.pointerType !== 'mouse') return;
+    if (headRubGesture?.pointerId === event.pointerId) {
+      if ((event.buttons & 1) === 0) {
+        if (stopHeadRub()) scheduleMotion();
+        return;
+      }
+      if (!canvas.hasPointerCapture(event.pointerId)) canvas.setPointerCapture(event.pointerId);
+      const point = scenePoint(event);
+      const dx = point.x - headRubGesture.start.x;
+      const dy = point.y - headRubGesture.start.y;
+      // 保留鼠标移动方向，限制拖出头部后颈部的摆幅。
+      const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
+      headRubGesture.offset = { x: dx / scale, y: dy / scale };
+      scheduleMotion();
+      return;
+    }
+    if (pendingKeyTap?.pointerId === event.pointerId) {
+      if ((event.buttons & 1) === 0) {
+        finishKeyTap(false);
+      } else if (movedPastTap(event, pendingKeyTap.start)) {
+        finishKeyTap(false);
+        void petWindow?.startDragging();
+      }
+      return;
+    }
+    if (!petWindow && event.target === canvas) canvas.classList.toggle('head-rub-hover', isOnHead(scenePoint(event)));
+    if (nativeMouse) return;
     const next = { x: event.clientX, y: event.clientY };
     if (pointer && next.x === pointer.x && next.y === pointer.y) return;
     moveMouse(pointer ? next.x - pointer.x : 0, pointer ? next.y - pointer.y : 0);
@@ -341,41 +390,119 @@ function startBearScene(
   });
 
   document.documentElement.addEventListener('pointerleave', (event) => {
-    if (nativeMouse || event.pointerType !== 'mouse' || !pointer) return;
+    if (event.pointerType !== 'mouse') return;
+    if (petWindow) header.hidden = true;
+    if (nativeMouse || !pointer) return;
     resetPointer();
     scheduleMotion();
   });
 
+  function scenePoint(event: PointerEvent): MousePosition {
+    const box = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - box.left) * scene.width / box.width,
+      y: (event.clientY - box.top) * scene.height / box.height,
+    };
+  }
+
+  function isOnHead(point: MousePosition): boolean {
+    ctx.save();
+    ctx.setTransform(headHitArea.transform);
+    const hit = ctx.isPointInPath(headHitArea.path, point.x * canvas.width / scene.width, point.y * canvas.height / scene.height);
+    ctx.restore();
+    return hit;
+  }
+
+  function stopHeadRub(): boolean {
+    if (!headRubGesture) return false;
+    const { pointerId } = headRubGesture;
+    headRubGesture = null;
+    if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+    canvas.classList.remove('head-rubbing');
+    status.textContent = '';
+    return true;
+  }
+
+  function movedPastTap(event: MouseEvent, start: MousePosition): boolean {
+    return Math.hypot(event.clientX - start.x, event.clientY - start.y) >= windowDragThreshold;
+  }
+
+  function finishKeyTap(tapped: boolean): void {
+    if (!pendingKeyTap) return;
+    const { pointerId, key } = pendingKeyTap;
+    pendingKeyTap = null;
+    if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+    if (tapped) {
+      const source = `pointer:${pointerId}`;
+      hold(source, key);
+      release(source);
+    }
+  }
+
+  if (!petWindow) canvas.addEventListener('pointerleave', () => canvas.classList.remove('head-rub-hover'));
+
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
     if (petWindow) header.hidden = true;
-    const box = canvas.getBoundingClientRect();
-    const key = keyAtPoint(
-      (event.clientX - box.left) * scene.width / box.width,
-      (event.clientY - box.top) * scene.height / box.height,
-    );
+    const point = scenePoint(event);
+    const key = keyAtPoint(point.x, point.y);
     if (!key) {
-      if (petWindow && event.isPrimary) void petWindow.startDragging();
+      if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
+        canvas.setPointerCapture(event.pointerId);
+        headRubGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
+        resetPointer();
+        canvas.classList.remove('head-rub-hover');
+        canvas.classList.add('head-rubbing');
+        status.textContent = `正在揉${character}的头`;
+        scheduleMotion();
+      } else if (petWindow && event.isPrimary) void petWindow.startDragging();
       return;
     }
     canvas.setPointerCapture(event.pointerId);
-    hold(`pointer:${event.pointerId}`, key);
+    if (petWindow && event.isPrimary && event.pointerType === 'mouse') {
+      pendingKeyTap = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, key };
+    } else {
+      hold(`pointer:${event.pointerId}`, key);
+    }
   });
-  const endPointer = (event: PointerEvent) => release(`pointer:${event.pointerId}`);
-  canvas.addEventListener('pointerup', endPointer);
-  canvas.addEventListener('pointercancel', endPointer);
-  canvas.addEventListener('lostpointercapture', endPointer);
+  const endPointer = (event: PointerEvent) => {
+    if (headRubGesture?.pointerId === event.pointerId && stopHeadRub()) scheduleMotion();
+    if (pendingKeyTap?.pointerId === event.pointerId) {
+      finishKeyTap(event.type === 'pointerup' && event.button === 0 && !movedPastTap(event, pendingKeyTap.start));
+    }
+    release(`pointer:${event.pointerId}`);
+  };
+  window.addEventListener('pointerup', endPointer);
+  window.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener('lostpointercapture', (event) => {
+    const isGesture = headRubGesture?.pointerId === event.pointerId || pendingKeyTap?.pointerId === event.pointerId;
+    if (!isGesture || (event.buttons & 1) === 0) endPointer(event);
+  });
+  window.addEventListener('mouseup', (event) => {
+    if (event.button !== 0) return;
+    if (stopHeadRub()) scheduleMotion();
+    if (pendingKeyTap) finishKeyTap(!movedPastTap(event, pendingKeyTap.start));
+  });
 
-  function resetInput(): void {
+  function resetInput(cancelGestures = true): void {
     // 失焦清空所有输入来源，防止系统把 keyup 送给其他窗口时留下压住的键。
     inputs.clear();
     motions.clear();
+    if (cancelGestures) {
+      stopHeadRub();
+      finishKeyTap(false);
+    }
+    canvas.classList.remove('head-rub-hover');
     resetPointer();
-    status.textContent = '';
-    finishMotion();
+    if (headRubGesture) {
+      scheduleMotion();
+    } else {
+      status.textContent = '';
+      finishMotion();
+    }
   }
 
-  window.addEventListener('blur', resetInput);
+  window.addEventListener('blur', () => resetInput());
   if (petWindow) {
     void petWindow.listen('pet-input', ({ payload }) => {
       if (document.hidden) return;
@@ -393,7 +520,7 @@ function startBearScene(
         else release(source);
       }
     });
-    window.addEventListener('focus', resetInput);
+    window.addEventListener('focus', () => resetInput(false));
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) resetInput();

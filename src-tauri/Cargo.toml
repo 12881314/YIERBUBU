@@ -7,11 +7,13 @@ edition = "2021"
 tauri-build = { version = "=2.7.6", features = [] }
 
 [dependencies]
-tauri = { version = "=2.12.7", features = [] }
+tauri = "=2.12.7"
 
 [target.'cfg(windows)'.dependencies]
+tauri = { version = "=2.12.7", features = ["tray-icon"] }
 tauri-runtime-wry = "=2.12.5"
 serde = { version = "1", features = ["derive"] }
+windows = { version = "0.62", features = ["Win32_Foundation"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

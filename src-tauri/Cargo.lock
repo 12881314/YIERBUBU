@@ -4484,6 +4484,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-runtime-wry",
+ "windows",
 ]
 
 [[package]]

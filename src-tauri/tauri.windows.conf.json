@@ -1,0 +1,10 @@
+{
+  "app": {
+    "trayIcon": {
+      "id": "pet-tray",
+      "iconPath": "icons/yier-tray.png",
+      "tooltip": "一二和布布",
+      "showMenuOnLeftClick": false
+    }
+  }
+}
