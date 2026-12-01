@@ -4,6 +4,10 @@ import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
 import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs, fishingFramesReady } from './fishing';
 import { easeInOut, fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
+import {
+  deepSleepIdleMs, deskIdleEnterMs, deskIdleExitPoseAt, deskIdleFrameMs, deskIdlePoseAt, idleDelayMs, isLateNight,
+  teaCooldownMs, teaDurationMs, teaMaxIdleMs, teaMinIdleMs, teaTriggerChance, type DeskIdlePose, type IdleKind,
+} from './idleActions';
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { redrawWhenChairLoads } from './swivelChair';
 import { seatedReferenceReady } from './chairLimbs';
@@ -20,7 +24,6 @@ const windowDragThreshold = 4;
 const rapidKeyGapMs = 300;
 const sweatDelayMs = 3_000;
 const sweatFadeMs = 240;
-const fishingIdleMs = 2 * 60_000;
 const fishingExitMs = 1_340;
 const fishingCycleStartMs = fishingEnterMs * fishingHandoff;
 const fishingEntryOffsetMs = 62;
@@ -68,6 +71,27 @@ interface PendingKeyTap {
 interface FishingMotion {
   amount: number;
   elapsedMs: number;
+}
+
+type LongIdleKind = 'fishing' | 'phone';
+
+function randomTeaDelay(): number {
+  return teaMinIdleMs + Math.random() * (teaMaxIdleMs - teaMinIdleMs);
+}
+
+type IdleExit =
+  | { kind: 'fishing'; at: number; elapsedMs: number }
+  | { kind: 'desk'; at: number; from: DeskIdlePose };
+
+const idleDescriptions: Record<IdleKind, string> = {
+  fishing: '正在摸鱼',
+  phone: '正在偷偷玩手机',
+  tea: '正在喝热茶',
+  sleep: '正在打瞌睡',
+};
+
+function idleEnterDuration(kind: IdleKind): number {
+  return kind === 'fishing' ? fishingEnterMs : deskIdleEnterMs[kind];
 }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#bear-scene');
@@ -193,9 +217,15 @@ async function startBearScene(
   let sweat: { startedAt: number; lastPressAt: number } | null = null;
   let sweatIdleTimer: number | undefined;
   let lastActivityAt = performance.now();
-  let fishingStartedAt: number | null = null;
-  let fishingExit: { at: number; elapsedMs: number } | null = null;
+  let activeIdle: { kind: IdleKind; startedAt: number } | null = null;
+  let idleExit: IdleExit | null = null;
+  let pendingSleep = false;
+  let lastLongIdle: LongIdleKind | null = null;
+  let lastTeaEndedAt = -Infinity;
+  let teaAttemptedForAt = -1;
+  let teaDelayMs = randomTeaDelay();
   let idleTimer: number | undefined;
+  let idleTimerAt = Infinity;
   let fishingFrameVisible = false;
 
   function setProjectionEnabled(enabled: boolean): void {
@@ -205,21 +235,147 @@ async function startBearScene(
 
   function fishingMotionAt(now: number): FishingMotion | null {
     if (reducedMotion.matches) {
-      fishingExit = null;
-      return fishingStartedAt === null ? null : { elapsedMs: fishingEnterMs, amount: 1 };
+      if (idleExit?.kind === 'fishing') idleExit = null;
+      return activeIdle?.kind === 'fishing' ? { elapsedMs: fishingEnterMs, amount: 1 } : null;
     }
-    if (fishingStartedAt !== null) {
-      const elapsedMs = now - fishingStartedAt;
+    if (activeIdle?.kind === 'fishing') {
+      const elapsedMs = now - activeIdle.startedAt;
       return { elapsedMs, amount: Math.min(1, elapsedMs / fishingEnterMs) };
     }
-    if (!fishingExit) return null;
-    const remaining = 1 - (now - fishingExit.at) / fishingExitMs;
+    if (idleExit?.kind !== 'fishing') return null;
+    const remaining = 1 - (now - idleExit.at) / fishingExitMs;
     if (remaining <= 0) {
-      fishingExit = null;
+      idleExit = null;
       return null;
     }
-    const { elapsedMs } = fishingExit;
+    const { elapsedMs } = idleExit;
     return { elapsedMs, amount: Math.min(1, elapsedMs / fishingEnterMs) * remaining };
+  }
+
+  function currentDeskIdleAt(now: number): DeskIdlePose | null {
+    if (reducedMotion.matches) {
+      if (idleExit?.kind === 'desk') idleExit = null;
+      return activeIdle && activeIdle.kind !== 'fishing'
+        ? deskIdlePoseAt(activeIdle.kind, deskIdleEnterMs[activeIdle.kind], true)
+        : null;
+    }
+    if (activeIdle && activeIdle.kind !== 'fishing') {
+      return deskIdlePoseAt(activeIdle.kind, now - activeIdle.startedAt, false);
+    }
+    if (idleExit?.kind === 'desk') {
+      const pose = deskIdleExitPoseAt(idleExit.from, now - idleExit.at);
+      if (!pose) idleExit = null;
+      return pose;
+    }
+    return null;
+  }
+
+  function pickLongIdle(now: number): IdleKind {
+    // 深夜（23:00–05:00）满 2 分钟或持续无操作满 8 分钟直接趴睡；常规时段在摸鱼与偷偷玩手机间轮换。
+    if (isLateNight() || now - lastActivityAt >= deepSleepIdleMs) return 'sleep';
+    const next: LongIdleKind = lastLongIdle
+      ? (lastLongIdle === 'fishing' ? 'phone' : 'fishing')
+      : (Math.random() < 0.5 ? 'fishing' : 'phone');
+    lastLongIdle = next;
+    return next;
+  }
+
+  function nextIdleWaitMs(now: number): number {
+    const longRemaining = lastActivityAt + idleDelayMs - now;
+    if (teaAttemptedForAt !== lastActivityAt) {
+      const teaAt = Math.max(lastActivityAt + teaDelayMs, lastTeaEndedAt + teaCooldownMs);
+      if (teaAt < lastActivityAt + idleDelayMs) {
+        return Math.min(longRemaining, teaAt - now);
+      }
+    }
+    return longRemaining;
+  }
+
+  function startIdle(kind: IdleKind, now: number): void {
+    activeIdle = { kind, startedAt: now };
+    pendingSleep = false;
+    projectionLayer.replaceChildren();
+    updateSceneLabel();
+    status.textContent = `${character}${idleDescriptions[kind]}`;
+  }
+
+  function beginIdleExit(now: number, queueSleep = false): void {
+    if (!activeIdle) return;
+    const elapsedMs = now - activeIdle.startedAt;
+    if (activeIdle.kind === 'tea') lastTeaEndedAt = now;
+    if (!reducedMotion.matches) {
+      idleExit = activeIdle.kind === 'fishing'
+        ? { kind: 'fishing', at: now, elapsedMs }
+        : { kind: 'desk', at: now, from: deskIdlePoseAt(activeIdle.kind, elapsedMs, false) };
+    } else {
+      idleExit = null;
+    }
+    const previousText = `${character}${idleDescriptions[activeIdle.kind]}`;
+    activeIdle = null;
+    pendingSleep = queueSleep;
+    if (status.textContent === previousText) status.textContent = '';
+    updateSceneLabel();
+  }
+
+  function armIdleTimer(now: number, waitMs: number): void {
+    const delay = Math.max(1, Math.ceil(waitMs));
+    idleTimerAt = now + delay;
+    idleTimer = window.setTimeout(updateIdleScene, delay);
+  }
+
+  function scheduleIdleTick(now: number): void {
+    window.clearTimeout(idleTimer);
+    idleTimer = undefined;
+    idleTimerAt = Infinity;
+    if (document.hidden || !inputEnabled) return;
+
+    if (!activeIdle) {
+      if (pendingSleep || idleExit) return;
+      armIdleTimer(now, nextIdleWaitMs(now));
+      return;
+    }
+
+    if (activeIdle.kind === 'tea') {
+      const teaRemaining = activeIdle.startedAt + teaDurationMs - now;
+      if (teaRemaining <= 0) {
+        beginIdleExit(now);
+        scheduleMotion();
+        if (reducedMotion.matches) scheduleIdleTick(now);
+        return;
+      }
+      if (reducedMotion.matches) {
+        armIdleTimer(now, teaRemaining);
+        return;
+      }
+      const elapsed = now - activeIdle.startedAt;
+      const enterMs = deskIdleEnterMs.tea;
+      if (elapsed < enterMs) scheduleMotion();
+      const wait = elapsed < enterMs ? enterMs - elapsed : deskIdleFrameMs;
+      armIdleTimer(now, Math.min(wait, teaRemaining));
+      return;
+    }
+
+    const deepSleepRemaining = activeIdle.kind !== 'sleep' ? lastActivityAt + deepSleepIdleMs - now : Infinity;
+    if (deepSleepRemaining <= 0) {
+      beginIdleExit(now, true);
+      scheduleMotion();
+      return;
+    }
+
+    if (reducedMotion.matches) {
+      if (Number.isFinite(deepSleepRemaining)) armIdleTimer(now, deepSleepRemaining);
+      return;
+    }
+
+    const elapsed = now - activeIdle.startedAt;
+    const enterMs = idleEnterDuration(activeIdle.kind);
+    if (elapsed < enterMs) scheduleMotion();
+    const wait = elapsed < enterMs
+      ? enterMs - elapsed
+      : activeIdle.kind === 'fishing'
+        ? fishingFrameMs - (elapsed - fishingCycleStartMs + fishingEntryOffsetMs) % fishingFrameMs
+        : deskIdleFrameMs;
+    armIdleTimer(now, Math.min(wait, deepSleepRemaining));
   }
 
   function render(): void {
@@ -231,9 +387,16 @@ async function startBearScene(
       opacity: reducedMotion.matches ? 1
         : 1 - Math.min(1, Math.max(0, (now - sweat.lastPressAt - rapidKeyGapMs) / sweatFadeMs)),
     };
-    const fishing = fishingMotionAt(now);
+    let fishing = fishingMotionAt(now);
+    let deskIdle = currentDeskIdleAt(now);
+    if (!fishing && !deskIdle && !activeIdle && pendingSleep && !characterSwitch && inputEnabled && !document.hidden) {
+      startIdle('sleep', now);
+      fishing = fishingMotionAt(now);
+      deskIdle = currentDeskIdleAt(now);
+      scheduleIdleTick(now);
+    }
     const amount = fishing && fishingFramesReady() && (reducedMotion.matches || seatedReferenceReady()) ? fishing.amount : 0;
-    updateCharacterSwitch(now, amount === 0);
+    updateCharacterSwitch(now, amount === 0 && !deskIdle);
     if (characterSwitch) {
       headHitArea = null;
       fishingFrameVisible = false;
@@ -242,7 +405,8 @@ async function startBearScene(
     }
     fishingFrameVisible = amount >= fishingHandoff;
     if (!fishing || amount === 0) {
-      headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing, headRub, sweatMotion);
+      headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing, headRub, sweatMotion,
+        undefined, 1, deskIdle);
       return;
     }
 
@@ -255,7 +419,7 @@ async function startBearScene(
       headHitArea = drawFishingFrame(ctx, character, elapsed, titleOpacity);
       // 唤醒时先把当前拍鱼动作收回交接帧，再沿同一段坐姿动画返回。
       const exitFrom = Math.min(1, fishing.elapsedMs / fishingEnterMs);
-      if (fishingExit && amount < exitFrom && exitFrom > fishingHandoff) {
+      if (idleExit?.kind === 'fishing' && amount < exitFrom && exitFrom > fishingHandoff) {
         ctx.save();
         ctx.globalAlpha = easeInOut((exitFrom - amount) / (exitFrom - fishingHandoff));
         headHitArea = drawFishingFrame(ctx, character, entryTime, 0);
@@ -273,7 +437,7 @@ async function startBearScene(
 
   function updateSceneLabel(): void {
     const label = characterSwitch ? `${character}正在交接给${characterSwitch.to}`
-      : fishingStartedAt === null ? `${character}坐在键盘和鼠标前` : `${character}正在摸鱼`;
+      : activeIdle === null ? `${character}坐在键盘和鼠标前` : `${character}${idleDescriptions[activeIdle.kind]}`;
     canvas.setAttribute('aria-label', label);
   }
 
@@ -306,29 +470,38 @@ async function startBearScene(
   function updateIdleScene(): void {
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
+    idleTimerAt = Infinity;
     if (document.hidden || !inputEnabled) return;
 
     const now = performance.now();
-    if (fishingStartedAt === null) {
-      // 移动鼠标时只记录时间，等到原来的定时器到期再计算还要等多久。
-      const remaining = lastActivityAt + fishingIdleMs - now;
-      if (remaining > 0) {
-        idleTimer = window.setTimeout(updateIdleScene, Math.ceil(remaining));
+    if (activeIdle === null) {
+      if (pendingSleep || idleExit) {
+        scheduleMotion();
         return;
       }
-      fishingStartedAt = now;
-      projectionLayer.replaceChildren();
-      updateSceneLabel();
-      status.textContent = `${character}正在摸鱼`;
+      // 移动鼠标时只记录时间，等到原来的定时器到期再按最新活动时间计算下一步。
+      if (now >= lastActivityAt + idleDelayMs) {
+        startIdle(pickLongIdle(now), now);
+      } else if (
+        teaAttemptedForAt !== lastActivityAt
+        && now - lastTeaEndedAt >= teaCooldownMs
+        && now >= lastActivityAt + teaDelayMs
+      ) {
+        teaAttemptedForAt = lastActivityAt;
+        teaDelayMs = randomTeaDelay();
+        if (Math.random() < teaTriggerChance) {
+          startIdle('tea', now);
+        } else {
+          scheduleIdleTick(now);
+          return;
+        }
+      } else {
+        scheduleIdleTick(now);
+        return;
+      }
     }
     render();
-    if (!reducedMotion.matches) {
-      const elapsed = now - fishingStartedAt;
-      if (elapsed < fishingEnterMs) scheduleMotion();
-      const wait = elapsed < fishingEnterMs ? fishingEnterMs - elapsed
-        : fishingFrameMs - (elapsed - fishingCycleStartMs + fishingEntryOffsetMs) % fishingFrameMs;
-      idleTimer = window.setTimeout(updateIdleScene, Math.ceil(wait));
-    }
+    scheduleIdleTick(now);
   }
 
   function recordActivity(): void {
@@ -336,15 +509,18 @@ async function startBearScene(
   }
 
   function wakeFromIdle(): void {
-    lastActivityAt = performance.now();
-    if (fishingStartedAt === null) return;
-
-    fishingExit = { at: lastActivityAt, elapsedMs: lastActivityAt - fishingStartedAt };
-    fishingStartedAt = null;
-    updateSceneLabel();
-    if (status.textContent === `${character}正在摸鱼`) status.textContent = '';
-    updateIdleScene();
-    scheduleMotion();
+    const now = performance.now();
+    lastActivityAt = now;
+    pendingSleep = false;
+    if (activeIdle !== null) {
+      beginIdleExit(now);
+      scheduleIdleTick(now);
+      scheduleMotion();
+      return;
+    }
+    if (!idleExit && idleTimer !== undefined && idleTimerAt > now + nextIdleWaitMs(now)) {
+      scheduleIdleTick(now);
+    }
   }
 
   function selectCharacter(next: Character): void {
@@ -441,11 +617,15 @@ async function startBearScene(
     }
 
     const handsMoving = updateScene(seconds);
-    const fishingEntering = !document.hidden && fishingStartedAt !== null && time - fishingStartedAt < fishingEnterMs;
-    if (keysMoving || handsMoving || sweat || fishingExit || fishingEntering || characterSwitch) {
+    const idleEntering = !document.hidden && activeIdle !== null
+      && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
+    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch) {
       frameId = requestAnimationFrame(animate);
     }
-    else previousTime = 0;
+    else {
+      previousTime = 0;
+      if (!activeIdle && !idleExit && !pendingSleep) scheduleIdleTick(performance.now());
+    }
   }
 
   function finishMotion(): void {
@@ -458,7 +638,7 @@ async function startBearScene(
       if (motion.progress === 0) motions.delete(key);
     }
     updateScene(changeKeySeconds, true);
-    if (!reducedMotion.matches && (sweat || fishingExit || characterSwitch)) scheduleMotion();
+    if (!reducedMotion.matches && (sweat || idleExit || pendingSleep || characterSwitch)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
@@ -716,7 +896,7 @@ async function startBearScene(
     if (headRubGesture) {
       scheduleMotion();
     } else {
-      if (fishingStartedAt === null) status.textContent = '';
+      if (activeIdle === null) status.textContent = '';
       finishMotion();
     }
   }
@@ -764,7 +944,7 @@ async function startBearScene(
   reducedMotion.addEventListener('change', () => {
     projectionLayer.replaceChildren();
     finishMotion();
-    if (fishingStartedAt !== null) updateIdleScene();
+    if (activeIdle !== null || pendingSleep) updateIdleScene();
   });
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);

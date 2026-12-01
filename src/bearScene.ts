@@ -3,6 +3,10 @@ import { drawMouse, mouseHome, type MousePosition } from './mouse';
 import { drawSwivelChair, type ChairMotion } from './swivelChair';
 import { drawChairFeet, drawChairHands, drawChairTorso, seatedWeight } from './chairLimbs';
 import { clipAboveDesk, drawFishingDesk, drawFishingFeet, drawScoopingFish } from './fishing';
+import {
+  drawMorphEye, drawPhoneAndPaws, drawPhoneBrows, drawRightFoldedForearm, drawShockSparks, drawSleepMouth,
+  drawSleepTorsoAndLeftArm, drawTeaEye, drawTeaMouth, drawTeaMugAndArms, drawZzz, type DeskIdlePose,
+} from './idleActions';
 
 export const scene = { width: 600, height: 500 };
 
@@ -256,11 +260,30 @@ function drawSweat(ctx: CanvasRenderingContext2D, { elapsedMs, opacity }: SweatM
   }
 }
 
+function drawPhoneSweat(ctx: CanvasRenderingContext2D, beat: number, opacity: number): void {
+  if (opacity <= 0.01) return;
+  if (beat === 0) {
+    drawSweatDrop(ctx, 152, 74, 0.90, opacity);
+  } else if (beat === 1) {
+    drawSweatDrop(ctx, 156, 80, 0.96, opacity);
+  } else {
+    drawSweatDrop(ctx, 146, 70, 0.86, opacity);
+    drawSweatDrop(ctx, 161, 83, 0.96, opacity);
+  }
+}
+
+interface HeadRenderResult {
+  hitArea: HeadHitArea;
+  transform: DOMMatrix;
+  paths: HeadPaths;
+}
+
 function drawHead(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null,
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, bodyPaths: readonly Path2D[] | undefined, gather = 0, align = 0,
-): HeadHitArea {
+  deskIdle?: DeskIdlePose | null,
+): HeadRenderResult {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
   const rightDip = rightReach * mix(0.22, 0.78, right?.headDip ?? 0);
@@ -282,13 +305,24 @@ function drawHead(
   // 右爪敲近键时只轻点头，越往外够才略微侧转，颈部仍贴着身体。
   const angle = -0.035 * leftTurn - 0.018 * leftPress + 0.021 * rightTurn + 0.005 * rightPress * (right?.headTurn ?? 0);
   const squeeze = rub.amount * clamp(0.30 + rub.y / 115, 0, 1);
+
+  const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
+  const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
+  const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
+  const idleDx = phone ? phone.hunch * 1.4 + phone.headExtraX : tea ? tea.headDx : sleep ? sleep.headDx : 0;
+  const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : sleep ? sleep.headDy : 0;
+  const idleRot = phone ? phone.hunch * 0.02 + phone.headExtraRot : tea ? tea.headRot : sleep ? sleep.headRot : 0;
+  const idleScaleX = phone ? 1 - phone.headSquash : sleep ? sleep.headSquashX : 1;
+  const idleScaleY = phone ? 1 + phone.headSquash : sleep ? sleep.headSquashY : 1;
+
   const transform = new DOMMatrix().translateSelf(120 + 1.5 * align, 84 - 2.6 * align)
     .scaleSelf(1 - 0.012 * align, 1 - 0.045 * align).translateSelf(-120, -84)
     .translateSelf(
-    120 + mix(-10 * leftTurn + 3.5 * rightTurn, -1.6, rub.amount) + rub.x * 0.13,
-    145 + mix(drop, -neckLift, rub.amount) + rub.y * 0.075,
-  ).rotateSelf((angle * (1 - rub.amount) + rub.x * 0.00065) * 180 / Math.PI)
-    .scaleSelf(1 + 0.014 * squeeze, 1 - 0.028 * squeeze).translateSelf(-120, -145);
+    120 + mix(-10 * leftTurn + 3.5 * rightTurn, -1.6, rub.amount) + rub.x * 0.13 + idleDx * (1 - rub.amount),
+    145 + mix(drop, -neckLift, rub.amount) + rub.y * 0.075 + idleDy * (1 - rub.amount),
+  ).rotateSelf(((angle + idleRot) * (1 - rub.amount) + rub.x * 0.00065) * 180 / Math.PI)
+    .scaleSelf((1 + 0.014 * squeeze) * mix(idleScaleX, 1, rub.amount), (1 - 0.028 * squeeze) * mix(idleScaleY, 1, rub.amount))
+    .translateSelf(-120, -145);
   if (facing === 'right') transform.translateSelf(244, 0).scaleSelf(-1, 1);
 
   ctx.save();
@@ -322,13 +356,15 @@ function drawHead(
   ctx.save();
   ctx.clip(outline);
   ctx.fillStyle = colors[character].blush;
-  const blushDrop = lookingDown ? 2.5 : 0;
+  const idleBlushDrop = phone ? phone.hunch * 1.6 : sleep ? sleep.sleepPose * 2.2 : 0;
+  const idleBlushX = phone ? phone.gazeX * 0.18 : 0;
+  const blushDrop = (lookingDown ? 2.5 : 0) + idleBlushDrop;
   const rubFaceY = rub.y * 0.045;
   const leftBlush = centered ? { x: 72.5, y: 129.5 + blushDrop } : {
-    x: mix(56.5, 53, rub.amount), y: mix(128 + blushDrop, 120, rub.amount) + rubFaceY,
+    x: mix(56.5 + idleBlushX, 53, rub.amount), y: mix(128 + blushDrop, 120, rub.amount) + rubFaceY,
   };
   const rightBlush = centered ? { x: 171.5, y: 129.5 + blushDrop } : {
-    x: mix(155.5, 144, rub.amount), y: mix(130.5 + blushDrop, 117, rub.amount) + rubFaceY,
+    x: mix(155.5 + idleBlushX, 144, rub.amount), y: mix(130.5 + blushDrop, 117, rub.amount) + rubFaceY,
   };
   oval(ctx, mix(leftBlush.x, mirrored ? 82 : 65, gather) - 7 * align,
     mix(leftBlush.y, mirrored ? 124 : 112, gather) - 0.5 * align,
@@ -342,12 +378,14 @@ function drawHead(
     if (!centered) ctx.clip(gather > 0 ? makeEarClip(rightEarX, rightEarY) : bubuHeadStrokeClip, 'evenodd');
     ctx.stroke(paths.cheeks);
     // 下巴描边保持同一宽度，进入胸口或手臂的部分由身体轮廓裁掉。
-    const toHead = transform.inverse();
-    for (const body of bodyPaths ?? []) {
-      const outside = new Path2D();
-      outside.rect(0, 0, 240, 220);
-      outside.addPath(body, toHead);
-      ctx.clip(outside, 'evenodd');
+    if (!sleep || sleep.pawFold < 0.7) {
+      const toHead = transform.inverse();
+      for (const body of bodyPaths ?? []) {
+        const outside = new Path2D();
+        outside.rect(0, 0, 240, 220);
+        outside.addPath(body, toHead);
+        ctx.clip(outside, 'evenodd');
+      }
     }
     ctx.stroke(paths.chin);
     ctx.restore();
@@ -360,8 +398,10 @@ function drawHead(
   if (rub.amount < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - rub.amount;
-    const gazeX = centered ? 11 : -2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn;
-    const gazeY = 2.5 * dip + (lookingDown ? 6 : 0);
+    const baseGazeX = centered ? 11 : -2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn;
+    const baseGazeY = 2.5 * dip + (lookingDown ? 6 : 0);
+    const gazeX = baseGazeX + (phone?.gazeX ?? 0);
+    const gazeY = baseGazeY + (phone?.gazeY ?? sleep?.gazeY ?? 0);
     ctx.translate(mix(gazeX, mirrored ? 20 : 4, gather) - 7 * align, mix(gazeY, -7, gather) - align);
     if (gather > 0) {
       ctx.translate(111, 109);
@@ -369,12 +409,36 @@ function drawHead(
       ctx.translate(-111, -109);
     }
     ctx.lineWidth = 2.9;
-    oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
-    oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
-    ctx.stroke(smile);
+    if (sleep && sleep.eyeOpen < 0.99) {
+      drawMorphEye(ctx, 84.5, centered ? 109 : 108.5, sleep.eyeOpen);
+      drawMorphEye(ctx, 137.5, centered ? 109 : 109.5, sleep.eyeOpen);
+    } else if (tea && tea.eyeDash > 0.04) {
+      drawTeaEye(ctx, 84.5, centered ? 109 : 108.5, tea.eyeDash, true);
+      drawTeaEye(ctx, 137.5, centered ? 109 : 109.5, tea.eyeDash, false);
+    } else {
+      oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
+      oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
+    }
+    if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
+    if (sleep && sleep.sleepMouth > 0.01) {
+      if (sleep.sleepMouth < 0.99) {
+        ctx.save();
+        ctx.globalAlpha *= 1 - sleep.sleepMouth;
+        ctx.stroke(smile);
+        ctx.restore();
+      }
+      drawSleepMouth(ctx, sleep.sleepMouth, sleep.mouthScale);
+    } else if (tea) {
+      drawTeaMouth(ctx, tea.mouthMode, tea.mouthBlend, smile);
+    } else {
+      ctx.stroke(smile);
+    }
     ctx.restore();
   }
   if (sweat && sweat.opacity > 0) drawSweat(ctx, sweat);
+  if (phone && phone.sweatOpacity > 0.01) drawPhoneSweat(ctx, phone.sweatBeat, phone.sweatOpacity);
+  const shockAlpha = phone?.shockAlpha ?? sleep?.shockAlpha ?? 0;
+  if (shockAlpha > 0.01) drawShockSparks(ctx, shockAlpha);
   if (rub.amount > 0) {
     ctx.save();
     ctx.globalAlpha *= rub.amount;
@@ -386,7 +450,7 @@ function drawHead(
     drawRubbingPaw(ctx, rub, character);
   }
   ctx.restore();
-  return hitArea;
+  return { hitArea, transform, paths };
 }
 
 function shoulderUnderHead(shoulder: Point, control: Point, overlap: number): Point {
@@ -396,6 +460,7 @@ function shoulderUnderHead(shoulder: Point, control: Point, overlap: number): Po
 
 function drawTorso(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, neckLift: number, overlap: number,
+  rightArmFade = 1,
 ): Path2D {
   const { armpit } = left;
   const edge = new Path2D();
@@ -406,8 +471,10 @@ function drawTorso(
     const x = 240 - right.armpit.x;
     const y = right.armpit.y;
     edge.bezierCurveTo(165, 196, x + 1, y + 7, x, y);
+  } else if (rightArmFade <= 0.01) {
+    edge.bezierCurveTo(156, 192, 162, 168, 159, 145);
   } else {
-    const rest = 1 - (left.reach - left.mouseReach);
+    const rest = (1 - (left.reach - left.mouseReach)) * rightArmFade;
     const shoulder = { x: 157, y: 145 };
     const shoulderControl = { x: 173 - 6 * rest, y: 148 + 2 * rest };
     edge.bezierCurveTo(155, 191, 158 - 8 * rest, 177 + 9 * rest, 158 - 11 * rest, 164 + 16 * rest);
@@ -690,11 +757,16 @@ function drawWorkstation(
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   pressDepths: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition, character: Character, facing: Facing, rub: HeadRubMotion,
-  sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1,
+  sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: DeskIdlePose | null,
 ): HeadHitArea {
   const seatBlend = chair?.seatBlend ?? 0;
-  const leftReach = smoothStep(leftMotion?.swing ?? 0);
-  const rightReach = smoothStep(rightMotion?.swing ?? 0);
+  const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
+  const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
+  const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
+  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : sleep ? sleep.pawFold : 0;
+  const pawFree = 1 - idleBusy;
+  const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
+  const rightReach = smoothStep(rightMotion?.swing ?? 0) * pawFree;
   const mouseReach = leftReach * (leftMotion?.mouseGrip ?? 0);
   const leftKeyReach = leftReach - mouseReach;
   const bothExtended = smoothStep(Math.min(leftKeyReach, rightReach) / 0.86);
@@ -707,7 +779,7 @@ export function drawBearScene(
     .translate(-towardMouse * lean, (1.6 + (mouse.y - mouseHome.y) * 0.1) * lean)
     .translate(120, 172).rotate(-6 * lean).translate(-120, -172) : bearToScene;
   let frontOverlap = 0;
-  if (rightMotion) {
+  if (rightMotion && rightReach > 0) {
     // 够右上角时重心先跟向键帽，避免前爪从脸颊下方横拉出去。
     const target = sceneToBear.transformPoint(rightMotion.aim);
     const outward = smoothStep((target.x - 161) / 47);
@@ -721,10 +793,10 @@ export function drawBearScene(
   }
   const toBear = bodyTransform === bearToScene ? sceneToBear : bodyTransform.inverse();
   const left = posePaw(leftMotion, leftReach, false, bothExtended, toBear);
-  const right = rightMotion ? posePaw(rightMotion, rightReach, true, bothExtended, toBear) : null;
+  const right = rightMotion && rightReach > 0 ? posePaw(rightMotion, rightReach, true, bothExtended, toBear) : null;
   positionShoulder(left, neckLift);
   if (right) positionShoulder(right, neckLift, frontOverlap);
-  const headFacing = rub.amount > 0 ? 'left' : facing;
+  const headFacing = rub.amount > 0 || deskIdle ? 'left' : facing;
   // 头抬高时肩线向上延伸一小段，身体下方的轮廓仍沿用坐姿。
   const shoulderOverlap = rub.amount * clamp(-rub.y / 55, 0, 1);
   const bodyInScene = chair ? chair.camera.multiply(bodyTransform).multiply(seatedWeight(chair)) : bodyTransform;
@@ -732,16 +804,52 @@ export function drawBearScene(
     .scale(chair?.bodyScale ?? 1).translate(-132, -190);
   const tabletop = ctx.getTransform().multiply(bearToScene);
 
-  drawSceneChair(ctx, character, chair);
+  const torsoDx = phone ? phone.hunch * 1.2 + phone.headExtraX * 0.25
+    : tea ? tea.headDx * 0.25 : sleep ? sleep.headDx * 0.22 : 0;
+  const torsoDy = phone ? phone.hunch * 7.2 + phone.headExtraY * 0.35
+    : tea ? tea.mugLift * 1.5 + Math.min(0, tea.headDy) * 0.25
+    : sleep ? sleep.sleepPose * 4.2 + Math.min(0, sleep.headDy) * 0.3 : 0;
+  const chairShiftX = phone ? phone.hunch * 1.0 : tea ? tea.mugLift * 0.8 : sleep ? sleep.sleepPose * 2.0 : 0;
+  const chairShiftY = phone ? phone.hunch * 2.2 : tea ? tea.mugLift * 1.2 : sleep ? sleep.sleepPose * 2.5 : 0;
+  const chairOverlay = !chair && (chairShiftX !== 0 || chairShiftY !== 0)
+    ? { camera: new DOMMatrix().translate(chairShiftX * 2, chairShiftY * 2) }
+    : chair;
+
+  drawSceneChair(ctx, character, chairOverlay);
   ctx.save();
   applyBearStyle(ctx, bodyInScene, character);
   let bodyPaths: Path2D[] | undefined;
   if (seatBlend < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - seatBlend;
-    const torso = drawTorso(ctx, left, right, neckLift, shoulderOverlap);
-    bodyPaths = character === '布布' ? [torso] : undefined;
-    drawPaws(ctx, left, right, false, shoulderOverlap, bodyPaths);
+    if (torsoDx !== 0 || torsoDy !== 0) ctx.translate(torsoDx, torsoDy);
+    const localBodies: Path2D[] | undefined = character === '布布' ? [] : undefined;
+    if (sleep && sleep.pawFold > 0.005) {
+      const torso = drawSleepTorsoAndLeftArm(ctx, sleep);
+      localBodies?.push(torso);
+    } else {
+      const restFade = phone ? 1 - phone.pawBlend : 1;
+      const torso = drawTorso(ctx, left, right, neckLift, shoulderOverlap, restFade);
+      localBodies?.push(torso);
+      if (restFade > 0.01) {
+        ctx.save();
+        ctx.globalAlpha *= restFade;
+        drawPaws(ctx, left, right, false, shoulderOverlap, localBodies);
+        ctx.restore();
+      }
+    }
+    if (localBodies) {
+      if (torsoDx !== 0 || torsoDy !== 0) {
+        const shift = new DOMMatrix().translate(torsoDx, torsoDy);
+        bodyPaths = localBodies.map((path) => {
+          const shifted = new Path2D();
+          shifted.addPath(path, shift);
+          return shifted;
+        });
+      } else {
+        bodyPaths = localBodies;
+      }
+    }
     ctx.restore();
   }
   if (chair && seatBlend > 0) {
@@ -757,8 +865,10 @@ export function drawBearScene(
     drawChairFeet(ctx, character, chair, tabletop, false);
     ctx.restore();
   }
-  if (character === '一二') {
+  const collarVis = sleep ? 1 - smoothStep((sleep.sleepPose - 0.55) / 0.30) : 1;
+  if (character === '一二' && collarVis > 0.01) {
     ctx.save();
+    ctx.globalAlpha *= collarVis;
     ctx.fillStyle = ink;
     const align = chair?.headAlign ?? 0;
     if (align > 0) {
@@ -772,7 +882,9 @@ export function drawBearScene(
       ctx.scale(collarScale, collarScale);
       ctx.translate(-114, -151);
     }
-    ctx.translate(rub.x * 0.065, -neckLift + Math.min(0, rub.y * 0.075));
+    const idleCollarLift = sleep ? Math.min(0, sleep.headDy) * 0.65
+      : tea ? Math.min(0, tea.headDy) * 0.65 : 0;
+    ctx.translate(rub.x * 0.065 + torsoDx, -neckLift + Math.min(0, rub.y * 0.075) + torsoDy + idleCollarLift);
     ctx.fill(collar);
     ctx.restore();
   }
@@ -791,9 +903,9 @@ export function drawBearScene(
 
   ctx.save();
   applyBearStyle(ctx, bodyInScene, character);
-  if (seatBlend < 1) {
+  if (seatBlend < 1 && pawFree > 0.01) {
     ctx.save();
-    ctx.globalAlpha *= 1 - seatBlend;
+    ctx.globalAlpha *= (1 - seatBlend) * pawFree;
     drawPaws(ctx, left, right, true, shoulderOverlap, bodyPaths);
     ctx.restore();
   }
@@ -805,12 +917,38 @@ export function drawBearScene(
     drawChairFeet(ctx, character, chair, tabletop, true);
     ctx.restore();
   }
-  const headHitArea = drawHead(ctx, left, right, bothExtended, neckLift, character, headFacing, rub, sweat, bodyPaths,
-    chair?.swivel ?? 0, chair?.headAlign);
+  const head = drawHead(ctx, left, right, bothExtended, neckLift, character, headFacing, rub, sweat, bodyPaths,
+    chair?.swivel ?? 0, chair?.headAlign, deskIdle);
   ctx.restore();
   if (footContact > 0) drawFishingFeet(ctx, character, footContact);
   if (chair && chair.scoop > 0) {
     drawScoopingFish(ctx, character, chair.scoop);
   }
-  return headHitArea;
+  if (phone) {
+    drawPhoneAndPaws(ctx, character, phone, bearToScene);
+  } else if (tea) {
+    drawTeaMugAndArms(ctx, character, tea, bearToScene);
+  } else if (sleep) {
+    drawRightFoldedForearm(ctx, character, sleep, torsoDx, torsoDy, bearToScene);
+    // 用原头轮廓在颈肩交界处精准重描右脸颊下沿，避免右脸边缘露白点或双线。
+    if (sleep.pawFold > 0.01) {
+      ctx.save();
+      applyBearStyle(ctx, bodyInScene, character);
+      ctx.transform(head.transform.a, head.transform.b, head.transform.c, head.transform.d, head.transform.e, head.transform.f);
+      ctx.beginPath();
+      ctx.rect(134, 134, 72, 26);
+      ctx.clip();
+      ctx.fillStyle = colors[character].fur;
+      ctx.fill(head.paths.outline);
+      ctx.save();
+      ctx.clip(head.paths.outline);
+      ctx.fillStyle = colors[character].blush;
+      oval(ctx, 155.5, 130.5 + sleep.sleepPose * 2.2, 14.7, 14.6);
+      ctx.restore();
+      ctx.stroke(head.paths.outline);
+      ctx.restore();
+    }
+    drawZzz(ctx, sleep.zzzTime, sleep.zzzFade, bearToScene);
+  }
+  return head.hitArea;
 }
