@@ -7,6 +7,8 @@ import { easeInOut, fishingChairMotion, fishingEnterMs, fishingHandoff } from '.
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { redrawWhenChairLoads } from './swivelChair';
 import { seatedReferenceReady } from './chairLimbs';
+import { showKeyProjection } from './keyProjection';
+import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -29,18 +31,8 @@ type PetAction =
   | { kind: 'activity' }
   | { kind: 'reset' };
 
-interface PetWindow {
-  startDragging(): Promise<void>;
-  listen(event: 'pet-input', callback: (event: { payload: PetAction }) => void): Promise<() => void>;
-}
-
-declare global {
-  interface Window {
-    __TAURI__?: { window: { getCurrentWindow(): PetWindow } };
-  }
-}
-
-const petWindow = window.__TAURI__?.window.getCurrentWindow();
+const petWindow = tauri?.window.getCurrentWindow();
+if (petWindow) document.documentElement.classList.add('desktop-pet');
 
 interface KeyMotion {
   key: KeyPlacement;
@@ -87,7 +79,7 @@ if (!canvas || !status || !context || !characters) {
   throw new Error('一二和布布的画面需要 Canvas 2D、角色选择和按键状态提示。');
 }
 
-startBearScene(canvas, context, status, characters);
+void startBearScene(canvas, context, status, characters);
 
 function pressDepthAt(progress: number): number {
   return Math.max(0, (progress - contactProgress) / (1 - contactProgress));
@@ -141,35 +133,45 @@ function approach(value: number, target: number, blend: number, tolerance: numbe
   return Math.abs(next - target) < tolerance ? target : next;
 }
 
-function startBearScene(
+async function startBearScene(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
   status: HTMLParagraphElement,
   characters: HTMLFieldSetElement,
-): void {
+): Promise<void> {
+  const header = characters.closest('header')!;
+  const projectionControl = document.querySelector<HTMLInputElement>('#pet-key-projection')!;
+  const projectionLayer = document.querySelector<HTMLDivElement>('#key-projections')!;
+  let inputEnabled = true;
+  let projectionEnabled = projectionControl.checked;
   let character = syncCharacter();
+  if (tauri) {
+    const { core } = tauri;
+    try {
+      const settings = await core.invoke<PetSettings>('get_pet_settings');
+      inputEnabled = settings.inputEnabled;
+      character = settings.preferences.character;
+      projectionEnabled = settings.preferences.keyProjection;
+    } catch (error) {
+      console.error('读取桌宠设置失败', error);
+    }
+    canvas.tabIndex = 0;
+    canvas.title = '按住头部揉一揉，拖动身体或键盘移动桌宠，右键打开设置';
+    canvas.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      void core.invoke('open_pet_settings').catch((error: unknown) => {
+        console.error('打开桌宠设置失败', error);
+        status.textContent = '打开桌宠设置失败';
+      });
+    });
+  } else {
+    projectionControl.addEventListener('change', () => setProjectionEnabled(projectionControl.checked));
+    characters.addEventListener('change', () => selectCharacter(syncCharacter()));
+  }
+
   let selectedCharacter = character;
   let characterSwitch: { to: Character; startedAt: number } | null = null;
   let facing: Facing = 'left';
-  const header = characters.closest('header')!;
-  if (petWindow) {
-    document.documentElement.classList.add('desktop-pet');
-    header.hidden = true;
-    canvas.tabIndex = 0;
-    canvas.title = '按住头部揉一揉，拖动身体或键盘移动桌宠，右键打开菜单';
-    canvas.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      header.hidden = !header.hidden;
-      if (header.hidden) canvas.focus();
-      else characters.querySelector<HTMLInputElement>('input:checked')?.focus();
-    });
-    window.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !header.hidden) {
-        header.hidden = true;
-        canvas.focus();
-      }
-    });
-  }
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
@@ -195,6 +197,11 @@ function startBearScene(
   let fishingExit: { at: number; elapsedMs: number } | null = null;
   let idleTimer: number | undefined;
   let fishingFrameVisible = false;
+
+  function setProjectionEnabled(enabled: boolean): void {
+    projectionEnabled = enabled;
+    if (!enabled) projectionLayer.replaceChildren();
+  }
 
   function fishingMotionAt(now: number): FishingMotion | null {
     if (reducedMotion.matches) {
@@ -299,7 +306,7 @@ function startBearScene(
   function updateIdleScene(): void {
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
-    if (document.hidden) return;
+    if (document.hidden || !inputEnabled) return;
 
     const now = performance.now();
     if (fishingStartedAt === null) {
@@ -310,6 +317,7 @@ function startBearScene(
         return;
       }
       fishingStartedAt = now;
+      projectionLayer.replaceChildren();
       updateSceneLabel();
       status.textContent = `${character}正在摸鱼`;
     }
@@ -324,6 +332,10 @@ function startBearScene(
   }
 
   function recordActivity(): void {
+    if (inputEnabled) wakeFromIdle();
+  }
+
+  function wakeFromIdle(): void {
     lastActivityAt = performance.now();
     if (fishingStartedAt === null) return;
 
@@ -335,15 +347,17 @@ function startBearScene(
     scheduleMotion();
   }
 
-  characters.addEventListener('change', () => {
-    recordActivity();
+  function selectCharacter(next: Character): void {
+    if (selectedCharacter === next) return;
+    wakeFromIdle();
     if (stopHeadRub()) scheduleMotion();
     finishKeyTap(false);
     canvas.classList.remove('head-rub-hover');
-    selectedCharacter = syncCharacter();
+    selectedCharacter = next;
+    projectionLayer.replaceChildren();
     render();
     if (characterSwitch) scheduleMotion();
-  });
+  }
 
   function resizeCanvas(): void {
     const box = canvas.getBoundingClientRect();
@@ -489,6 +503,9 @@ function startBearScene(
     motion.completingTap = true;
     motions.delete(key);
     motions.set(key, motion);
+    if (projectionEnabled && !fishingFrameVisible && !characterSwitch) {
+      showKeyProjection(projectionLayer, key, character);
+    }
     updateInput(motion);
   }
 
@@ -504,9 +521,10 @@ function startBearScene(
   }
 
   window.addEventListener('keydown', (event) => {
+    if (!inputEnabled) return;
     recordActivity();
-    if (event.target instanceof HTMLInputElement && characters.contains(event.target)
-      && (event.code === 'Space' || event.code.startsWith('Arrow'))) return;
+    if (event.target instanceof Element && header.contains(event.target)
+      && (event.code === 'Space' || event.code === 'Enter' || event.code.startsWith('Arrow'))) return;
     const key = keyForCode(event.code);
     if (!key) return;
     if (!preserveBrowserShortcut(event)) event.preventDefault();
@@ -514,6 +532,7 @@ function startBearScene(
   });
 
   window.addEventListener('keyup', (event) => {
+    if (!inputEnabled) return;
     recordActivity();
     const source = `key:${event.code}`;
     if (!inputs.has(source)) return;
@@ -545,7 +564,7 @@ function startBearScene(
   }
 
   window.addEventListener('pointermove', (event) => {
-    if (event.pointerType !== 'mouse') return;
+    if (event.pointerType !== 'mouse' || !inputEnabled) return;
     recordActivity();
     if (headRubGesture?.pointerId === event.pointerId) {
       if ((event.buttons & 1) === 0) {
@@ -582,7 +601,6 @@ function startBearScene(
   document.documentElement.addEventListener('pointerleave', (event) => {
     if (event.pointerType !== 'mouse') return;
     recordActivity();
-    if (petWindow) header.hidden = true;
     if (nativeMouse || !pointer) return;
     resetPointer();
     scheduleMotion();
@@ -635,7 +653,10 @@ function startBearScene(
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
-    if (petWindow) header.hidden = true;
+    if (!inputEnabled) {
+      if (event.isPrimary) void petWindow?.startDragging();
+      return;
+    }
     const point = scenePoint(event);
     const key = fishingFrameVisible || characterSwitch ? undefined : keyAtPoint(point.x, point.y);
     if (!key) {
@@ -702,16 +723,28 @@ function startBearScene(
 
   window.addEventListener('blur', () => resetInput());
   if (petWindow) {
-    void petWindow.listen('pet-input', ({ payload }) => {
+    void petWindow.listen<boolean>('pet-input-enabled', ({ payload }) => {
+      if (inputEnabled === payload) return;
+      inputEnabled = payload;
+      resetInput();
+      projectionLayer.replaceChildren();
+      if (inputEnabled) wakeFromIdle();
+      updateIdleScene();
+    });
+    void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
+      setProjectionEnabled(payload.keyProjection);
+      selectCharacter(payload.character);
+    });
+    void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
+      if (!inputEnabled || document.hidden) return;
       if (payload.kind !== 'reset') recordActivity();
-      if (document.hidden) return;
       if (payload.kind === 'mouse') {
         nativeMouse = true;
         moveMouse(payload.dx, payload.dy);
       } else if (payload.kind === 'reset') {
         resetInput();
       } else if (payload.kind === 'key' && !document.hasFocus()) {
-        // 聚焦时由页面处理键盘，让角色菜单继续使用原生键盘导航。
+        // 桌宠聚焦时由页面处理键盘，避免同一事件重复触发。
         const key = keyForCode(payload.code);
         if (!key) return;
         const source = `background:${payload.code}`;
@@ -722,10 +755,14 @@ function startBearScene(
     window.addEventListener('focus', () => resetInput(false));
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) resetInput();
+    if (document.hidden) {
+      resetInput();
+      projectionLayer.replaceChildren();
+    }
     updateIdleScene();
   });
   reducedMotion.addEventListener('change', () => {
+    projectionLayer.replaceChildren();
     finishMotion();
     if (fishingStartedAt !== null) updateIdleScene();
   });

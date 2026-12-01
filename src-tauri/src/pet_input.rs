@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, EventLoopMessage, EventTarget};
+use tauri::{AppHandle, Emitter, EventLoopMessage, EventTarget, Manager};
 use tauri_runtime_wry::{
     tao::{
         event::{DeviceEvent, ElementState, Event},
@@ -67,6 +67,11 @@ impl Plugin<EventLoopMessage> for PetInput {
         _: &WebContextStore,
     ) -> bool {
         if let Event::DeviceEvent { event, .. } = event {
+            if !self.app.state::<crate::desktop::Desktop>().input_enabled() {
+                self.mouse_delta = (0.0, 0.0);
+                self.last_mouse = None;
+                return false;
+            }
             match event {
                 DeviceEvent::Key(key) => {
                     let code = match key.physical_key {

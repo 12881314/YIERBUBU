@@ -145,6 +145,43 @@ function roundedBox(
   ctx.stroke();
 }
 
+function drawKeycap(
+  ctx: CanvasRenderingContext2D, key: KeyPlacement, palette: (typeof palettes)[keyof typeof palettes], depth: number,
+): void {
+  const pressed = capDepth * depth;
+  // 键帽侧壁的位置固定，上表面和字一起下移。按到底时露出的侧壁消失。
+  roundedBox(ctx, key.x, key.y + capDepth, key.width, keyHeight, 5, palette.side, 1.5);
+  const fill = palette[key.fill ?? 'base'];
+  roundedBox(ctx, key.x, key.y + pressed, key.width, keyHeight, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
+  ctx.fillStyle = palette.ink;
+  ctx.font = `700 ${key.label.length > 1 ? 9 : 12}px system-ui, sans-serif`;
+  ctx.fillText(key.label, key.x + key.width / 2, key.y + pressed + keyHeight / 2 + 0.5);
+}
+
+export function createKeycapProjection(key: KeyPlacement, character: keyof typeof palettes) {
+  const canvas = document.createElement('canvas');
+  const depth = keyHeight + capDepth;
+  const padding = 2;
+  const width = projection.a * key.width - projection.c * depth + 2 * padding;
+  const height = projection.b * key.width + projection.d * depth + 2 * padding;
+  const resolution = 4;
+  canvas.width = Math.ceil(width * resolution);
+  canvas.height = Math.ceil(height * resolution);
+  const ctx = canvas.getContext('2d')!;
+  const palette = palettes[character];
+  ctx.scale(resolution, resolution);
+  ctx.translate(padding - projection.c * depth, padding);
+  ctx.transform(projection.a, projection.b, projection.c, projection.d, 0, 0);
+  ctx.translate(-key.x, -key.y);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = palette.ink;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  drawKeycap(ctx, key, palette, 0);
+  const center = projection.transformPoint({ x: key.x + key.width / 2, y: key.y + keyHeight / 2 + 1 });
+  return { canvas, center, width, light: palette.primary };
+}
+
 export function drawKeyboard(
   ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
 ): void {
@@ -160,14 +197,7 @@ export function drawKeyboard(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const key of positions) {
-    const pressed = capDepth * (pressDepths.get(key) ?? 0);
-    // 键帽侧壁的位置固定，上表面和字一起下移。按到底时露出的侧壁消失。
-    roundedBox(ctx, key.x, key.y + capDepth, key.width, keyHeight, 5, palette.side, 1.5);
-    const fill = palette[key.fill ?? 'base'];
-    roundedBox(ctx, key.x, key.y + pressed, key.width, keyHeight, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
-    ctx.fillStyle = palette.ink;
-    ctx.font = `700 ${key.label.length > 1 ? 9 : 12}px system-ui, sans-serif`;
-    ctx.fillText(key.label, key.x + key.width / 2, key.y + pressed + keyHeight / 2 + 0.5);
+    drawKeycap(ctx, key, palette, pressDepths.get(key) ?? 0);
   }
 
   ctx.restore();
