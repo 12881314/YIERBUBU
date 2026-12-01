@@ -18,7 +18,7 @@ export function mouseGripPoint({ x, y }: MousePosition): MousePosition {
   return { x: x + 7, y: y + 5 };
 }
 
-export function drawMouse(ctx: CanvasRenderingContext2D, position: MousePosition): void {
+export function drawMouse(ctx: CanvasRenderingContext2D, position: MousePosition, pink: boolean): void {
   ctx.save();
   ctx.translate(position.x, position.y);
   ctx.rotate(0.12);
@@ -28,11 +28,11 @@ export function drawMouse(ctx: CanvasRenderingContext2D, position: MousePosition
   ctx.lineWidth = 2.8;
 
   ctx.translate(0, 3);
-  ctx.fillStyle = '#a5c9c8';
+  ctx.fillStyle = pink ? '#dc8ea4' : '#a5c9c8';
   ctx.fill(body);
   ctx.stroke(body);
   ctx.translate(0, -3);
-  ctx.fillStyle = '#cde5e3';
+  ctx.fillStyle = pink ? '#ffc6d5' : '#cde5e3';
   ctx.fill(body);
   ctx.stroke(body);
 

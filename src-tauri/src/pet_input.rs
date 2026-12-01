@@ -16,6 +16,7 @@ use tauri_runtime_wry::{
 enum PetAction {
     Key { code: String, down: bool },
     Mouse { dx: f64, dy: f64 },
+    Activity,
     Reset,
 }
 
@@ -71,7 +72,10 @@ impl Plugin<EventLoopMessage> for PetInput {
                     let code = match key.physical_key {
                         KeyCode::SuperLeft => "MetaLeft".into(),
                         KeyCode::SuperRight => "MetaRight".into(),
-                        KeyCode::Unidentified(_) => return false,
+                        KeyCode::Unidentified(_) => {
+                            self.send(PetAction::Activity);
+                            return false;
+                        }
                         code => code.to_string(),
                     };
                     self.send(PetAction::Key {
@@ -94,6 +98,10 @@ impl Plugin<EventLoopMessage> for PetInput {
                     ..
                 }
                 | DeviceEvent::MouseWheel { .. } => self.flush_mouse(),
+                DeviceEvent::Button {
+                    state: ElementState::Released,
+                    ..
+                } => self.send(PetAction::Activity),
                 DeviceEvent::Removed => self.send(PetAction::Reset),
                 _ => {}
             }

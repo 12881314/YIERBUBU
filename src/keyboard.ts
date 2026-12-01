@@ -16,20 +16,22 @@ export interface KeyPlacement extends Omit<Key, 'units'> {
   facing: Facing;
 }
 
+const secondaryHighlight = { released: '#b7dfdf', pressed: '#87cacb' };
+
 const palettes = {
   一二: {
     ink: '#58342c', frame: '#edc584', deck: '#f7e7da', side: '#e7d7ca',
     base: { released: '#fffdf6', pressed: '#e0d1c4' },
     primary: { released: '#efb1c0', pressed: '#de93a6' },
-    secondary: { released: '#b7dfdf', pressed: '#87cacb' },
+    secondary: secondaryHighlight,
     accent: { released: '#f2cc9a', pressed: '#e5b57f' },
   },
   布布: {
     ink: '#343434', frame: '#929292', deck: '#cccccc', side: '#ababab',
     base: { released: '#eeeeee', pressed: '#cccccc' },
-    primary: { released: '#b4b4b4', pressed: '#999999' },
-    secondary: { released: '#d2d2d2', pressed: '#b5b5b5' },
-    accent: { released: '#c2c2c2', pressed: '#a2a2a2' },
+    primary: { released: '#feca8c', pressed: '#e3ad70' },
+    secondary: secondaryHighlight,
+    accent: { released: '#fff0ae', pressed: '#eacb79' },
   },
 };
 

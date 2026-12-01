@@ -1,7 +1,10 @@
 import './style.css';
 import { keyAtPoint, keyForCode, keyPoint, type Facing, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
-import { drawBearScene, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
+import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
+import { drawFishingFrame, fishingEntryFrame, fishingFrameMs, fishingFramesReady } from './fishing';
+import { redrawWhenChairLoads } from './swivelChair';
+import { seatedReferenceReady } from './chairLimbs';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -10,10 +13,20 @@ const mouseIdleDelayMs = 350;
 const keyReleaseForMouse = 0.38;
 const headRubRadius = 78;
 const windowDragThreshold = 4;
+const rapidKeyGapMs = 300;
+const sweatDelayMs = 3_000;
+const sweatFadeMs = 240;
+const fishingIdleMs = 2 * 60_000;
+const fishingEnterMs = 1_740;
+const fishingExitMs = 1_340;
+const fishingHandoff = 0.79;
+const fishingCycleStartMs = fishingEnterMs * fishingHandoff;
+const fishingEntryOffsetMs = 62;
 
 type PetAction =
   | { kind: 'key'; code: string; down: boolean }
   | { kind: 'mouse'; dx: number; dy: number }
+  | { kind: 'activity' }
   | { kind: 'reset' };
 
 interface PetWindow {
@@ -58,6 +71,11 @@ interface PendingKeyTap {
   pointerId: number;
   start: MousePosition;
   key: KeyPlacement;
+}
+
+interface FishingMotion {
+  amount: number;
+  elapsedMs: number;
 }
 
 const canvas = document.querySelector<HTMLCanvasElement>('#bear-scene');
@@ -123,6 +141,11 @@ function approach(value: number, target: number, blend: number, tolerance: numbe
   return Math.abs(next - target) < tolerance ? target : next;
 }
 
+function easeInOut(progress: number): number {
+  const t = Math.min(1, Math.max(0, progress));
+  return t * t * (3 - 2 * t);
+}
+
 function startBearScene(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
@@ -166,22 +189,147 @@ function startBearScene(
   const mouse = { ...mouseHome };
   let frameId: number | null = null;
   let previousTime = 0;
+  let typingStartedAt = -Infinity;
+  let lastKeyPressAt = -Infinity;
+  let sweat: { startedAt: number; lastPressAt: number } | null = null;
+  let sweatIdleTimer: number | undefined;
+  let lastActivityAt = performance.now();
+  let fishingStartedAt: number | null = null;
+  let fishingExit: { at: number; elapsedMs: number } | null = null;
+  let idleTimer: number | undefined;
+  let fishingFrameVisible = false;
+
+  function fishingMotionAt(now: number): FishingMotion | null {
+    if (reducedMotion.matches) {
+      fishingExit = null;
+      return fishingStartedAt === null ? null : { elapsedMs: fishingEnterMs, amount: 1 };
+    }
+    if (fishingStartedAt !== null) {
+      const elapsedMs = now - fishingStartedAt;
+      return { elapsedMs, amount: Math.min(1, elapsedMs / fishingEnterMs) };
+    }
+    if (!fishingExit) return null;
+    const remaining = 1 - (now - fishingExit.at) / fishingExitMs;
+    if (remaining <= 0) {
+      fishingExit = null;
+      return null;
+    }
+    const { elapsedMs } = fishingExit;
+    return { elapsedMs, amount: Math.min(1, elapsedMs / fishingEnterMs) * remaining };
+  }
 
   function render(): void {
+    const now = performance.now();
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
-    headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing, headRub);
+    const sweatMotion = sweat && {
+      elapsedMs: reducedMotion.matches ? 750 : now - sweat.startedAt,
+      opacity: reducedMotion.matches ? 1
+        : 1 - Math.min(1, Math.max(0, (now - sweat.lastPressAt - rapidKeyGapMs) / sweatFadeMs)),
+    };
+    const fishing = fishingMotionAt(now);
+    const amount = fishing && fishingFramesReady() && (reducedMotion.matches || seatedReferenceReady()) ? fishing.amount : 0;
+    fishingFrameVisible = amount >= fishingHandoff;
+    if (!fishing || amount === 0) {
+      headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing, headRub, sweatMotion);
+      return;
+    }
+
+    if (fishingFrameVisible) {
+      const entryTime = fishingEntryFrame * fishingFrameMs;
+      const elapsed = reducedMotion.matches ? 0
+        : entryTime + fishingEntryOffsetMs + Math.max(0, fishing.elapsedMs - fishingCycleStartMs);
+      const titleOpacity = easeInOut((amount - 0.82) / 0.18);
+      drawSceneChair(ctx, character, { swivel: 1 });
+      headHitArea = drawFishingFrame(ctx, character, elapsed, titleOpacity);
+      // 唤醒时先把当前拍鱼动作收回交接帧，再沿同一段坐姿动画返回。
+      const exitFrom = Math.min(1, fishing.elapsedMs / fishingEnterMs);
+      if (fishingExit && amount < exitFrom && exitFrom > fishingHandoff) {
+        ctx.save();
+        ctx.globalAlpha = easeInOut((exitFrom - amount) / (exitFrom - fishingHandoff));
+        headHitArea = drawFishingFrame(ctx, character, entryTime, 0);
+        ctx.restore();
+      }
+      return;
+    }
+    // 先退到桌沿外露出全身，停一拍之后才动脚。
+    const push = Math.sin(Math.PI * easeInOut((amount - 0.04) / 0.27));
+    const roll = easeInOut((amount - 0.08) / 0.23) * (1 - easeInOut((amount - 0.57) / 0.19));
+    const swivel = easeInOut((amount - 0.21) / 0.52);
+    const bank = Math.sin(Math.PI * swivel);
+    const scale = 1 - 0.23 * roll;
+    const camera = new DOMMatrix()
+      .translate(315 + 18 * roll, 256 - 84 * roll + 4 * push)
+      .rotate(-4 * bank)
+      .scale(scale * (1 - 0.035 * bank), scale * (1 - 0.025 * push))
+      .translate(-315, -256);
+    // 臀部先在坐垫上向靠背侧挪，脚离开坐面后重心再向桌边收回。
+    const weightShift = easeInOut((amount - 0.38) / 0.10) * (1 - easeInOut((amount - 0.56) / 0.18));
+    const hipsForward = easeInOut((amount - 0.56) / 0.14) * (1 - easeInOut((amount - 0.72) / 0.07));
+    const feet = [easeInOut((amount - 0.46) / 0.27), easeInOut((amount - 0.50) / 0.25)] as const;
+    const tableReach = easeInOut((amount - 0.61) / 0.15);
+    const desk = easeInOut((amount - 0.60) / 0.16);
+    const scoop = easeInOut((amount - 0.65) / (fishingHandoff - 0.65));
+    const seatBlend = easeInOut((amount - 0.08) / 0.14);
+    const headAlign = easeInOut((amount - 0.53) / 0.15);
+    const bodyScale = 1 + 0.14 * roll;
+    const chair = { camera, swivel, headAlign, scoop, feet, weightShift, hipsForward, tableReach, desk, seatBlend, bodyScale };
+    headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing,
+      headRub, sweatMotion, chair);
   }
 
   function syncCharacter(): Character {
-    const selected = characters.querySelector<HTMLInputElement>('input:checked')?.value === '布布' ? '布布' : '一二';
-    canvas.setAttribute('aria-label', `${selected}坐在键盘和鼠标前`);
-    return selected;
+    return characters.querySelector<HTMLInputElement>('input:checked')?.value === '布布' ? '布布' : '一二';
+  }
+
+  function updateSceneLabel(): void {
+    canvas.setAttribute('aria-label', fishingStartedAt === null ? `${character}坐在键盘和鼠标前` : `${character}正在摸鱼`);
+  }
+
+  function updateIdleScene(): void {
+    window.clearTimeout(idleTimer);
+    idleTimer = undefined;
+    if (document.hidden) return;
+
+    const now = performance.now();
+    if (fishingStartedAt === null) {
+      // 移动鼠标时只记录时间，等到原来的定时器到期再计算还要等多久。
+      const remaining = lastActivityAt + fishingIdleMs - now;
+      if (remaining > 0) {
+        idleTimer = window.setTimeout(updateIdleScene, Math.ceil(remaining));
+        return;
+      }
+      fishingStartedAt = now;
+      updateSceneLabel();
+      status.textContent = `${character}正在摸鱼`;
+    }
+    render();
+    if (!reducedMotion.matches) {
+      const elapsed = now - fishingStartedAt;
+      if (elapsed < fishingEnterMs) scheduleMotion();
+      const wait = elapsed < fishingEnterMs ? fishingEnterMs - elapsed
+        : fishingFrameMs - (elapsed - fishingCycleStartMs + fishingEntryOffsetMs) % fishingFrameMs;
+      idleTimer = window.setTimeout(updateIdleScene, Math.ceil(wait));
+    }
+  }
+
+  function recordActivity(): void {
+    lastActivityAt = performance.now();
+    if (fishingStartedAt === null) return;
+
+    fishingExit = { at: lastActivityAt, elapsedMs: lastActivityAt - fishingStartedAt };
+    fishingStartedAt = null;
+    updateSceneLabel();
+    if (status.textContent === `${character}正在摸鱼`) status.textContent = '';
+    updateIdleScene();
+    scheduleMotion();
   }
 
   characters.addEventListener('change', () => {
+    recordActivity();
     if (stopHeadRub()) scheduleMotion();
     character = syncCharacter();
+    updateSceneLabel();
     render();
     status.textContent = `已选择${character}`;
   });
@@ -268,7 +416,8 @@ function startBearScene(
     }
 
     const handsMoving = updateScene(seconds);
-    if (keysMoving || handsMoving) frameId = requestAnimationFrame(animate);
+    const fishingEntering = !document.hidden && fishingStartedAt !== null && time - fishingStartedAt < fishingEnterMs;
+    if (keysMoving || handsMoving || sweat || fishingExit || fishingEntering) frameId = requestAnimationFrame(animate);
     else previousTime = 0;
   }
 
@@ -282,6 +431,7 @@ function startBearScene(
       if (motion.progress === 0) motions.delete(key);
     }
     updateScene(changeKeySeconds, true);
+    if (!reducedMotion.matches && (sweat || fishingExit)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
@@ -294,11 +444,35 @@ function startBearScene(
     scheduleMotion();
   }
 
-  function hold(source: string, key: KeyPlacement): void {
+  function clearSweat(): void {
+    window.clearTimeout(sweatIdleTimer);
+    sweatIdleTimer = undefined;
+    sweat = null;
+  }
+
+  function recordKeyPress(): void {
+    const now = performance.now();
+    if (now - lastKeyPressAt > rapidKeyGapMs) typingStartedAt = now;
+    lastKeyPressAt = now;
+    if (now - typingStartedAt <= sweatDelayMs) return;
+
+    sweat = { startedAt: sweat?.startedAt ?? now, lastPressAt: now };
+    window.clearTimeout(sweatIdleTimer);
+    sweatIdleTimer = window.setTimeout(() => {
+      clearSweat();
+      scheduleMotion();
+    }, rapidKeyGapMs + sweatFadeMs);
+  }
+
+  function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
     if (inputs.has(source)) return;
+    if (fromKeyboard) recordKeyPress();
     const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false };
     inputs.set(source, motion);
-    if (motion.holds++ > 0) return;
+    if (motion.holds++ > 0) {
+      if (fromKeyboard) scheduleMotion();
+      return;
+    }
     motion.completingTap = true;
     motions.delete(key);
     motions.set(key, motion);
@@ -317,15 +491,17 @@ function startBearScene(
   }
 
   window.addEventListener('keydown', (event) => {
+    recordActivity();
     if (event.target instanceof HTMLInputElement && characters.contains(event.target)
       && (event.code === 'Space' || event.code.startsWith('Arrow'))) return;
     const key = keyForCode(event.code);
     if (!key) return;
     if (!preserveBrowserShortcut(event)) event.preventDefault();
-    if (!event.repeat) hold(`key:${event.code}`, key);
+    if (!event.repeat) hold(`key:${event.code}`, key, true);
   });
 
   window.addEventListener('keyup', (event) => {
+    recordActivity();
     const source = `key:${event.code}`;
     if (!inputs.has(source)) return;
     if (!preserveBrowserShortcut(event)) event.preventDefault();
@@ -357,6 +533,7 @@ function startBearScene(
 
   window.addEventListener('pointermove', (event) => {
     if (event.pointerType !== 'mouse') return;
+    recordActivity();
     if (headRubGesture?.pointerId === event.pointerId) {
       if ((event.buttons & 1) === 0) {
         if (stopHeadRub()) scheduleMotion();
@@ -391,6 +568,7 @@ function startBearScene(
 
   document.documentElement.addEventListener('pointerleave', (event) => {
     if (event.pointerType !== 'mouse') return;
+    recordActivity();
     if (petWindow) header.hidden = true;
     if (nativeMouse || !pointer) return;
     resetPointer();
@@ -445,7 +623,7 @@ function startBearScene(
     if (event.button !== 0) return;
     if (petWindow) header.hidden = true;
     const point = scenePoint(event);
-    const key = keyAtPoint(point.x, point.y);
+    const key = fishingFrameVisible ? undefined : keyAtPoint(point.x, point.y);
     if (!key) {
       if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
         canvas.setPointerCapture(event.pointerId);
@@ -474,6 +652,9 @@ function startBearScene(
   };
   window.addEventListener('pointerup', endPointer);
   window.addEventListener('pointercancel', endPointer);
+  window.addEventListener('pointerdown', recordActivity);
+  window.addEventListener('pointerup', recordActivity);
+  window.addEventListener('wheel', recordActivity, { passive: true });
   canvas.addEventListener('lostpointercapture', (event) => {
     const isGesture = headRubGesture?.pointerId === event.pointerId || pendingKeyTap?.pointerId === event.pointerId;
     if (!isGesture || (event.buttons & 1) === 0) endPointer(event);
@@ -488,6 +669,9 @@ function startBearScene(
     // 失焦清空所有输入来源，防止系统把 keyup 送给其他窗口时留下压住的键。
     inputs.clear();
     motions.clear();
+    typingStartedAt = -Infinity;
+    lastKeyPressAt = -Infinity;
+    clearSweat();
     if (cancelGestures) {
       stopHeadRub();
       finishKeyTap(false);
@@ -497,7 +681,7 @@ function startBearScene(
     if (headRubGesture) {
       scheduleMotion();
     } else {
-      status.textContent = '';
+      if (fishingStartedAt === null) status.textContent = '';
       finishMotion();
     }
   }
@@ -505,18 +689,19 @@ function startBearScene(
   window.addEventListener('blur', () => resetInput());
   if (petWindow) {
     void petWindow.listen('pet-input', ({ payload }) => {
+      if (payload.kind !== 'reset') recordActivity();
       if (document.hidden) return;
       if (payload.kind === 'mouse') {
         nativeMouse = true;
         moveMouse(payload.dx, payload.dy);
       } else if (payload.kind === 'reset') {
         resetInput();
-      } else if (!document.hasFocus()) {
+      } else if (payload.kind === 'key' && !document.hasFocus()) {
         // 聚焦时由页面处理键盘，让角色菜单继续使用原生键盘导航。
         const key = keyForCode(payload.code);
         if (!key) return;
         const source = `background:${payload.code}`;
-        if (payload.down) hold(source, key);
+        if (payload.down) hold(source, key, true);
         else release(source);
       }
     });
@@ -524,9 +709,16 @@ function startBearScene(
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) resetInput();
+    updateIdleScene();
   });
-  reducedMotion.addEventListener('change', finishMotion);
+  reducedMotion.addEventListener('change', () => {
+    finishMotion();
+    if (fishingStartedAt !== null) updateIdleScene();
+  });
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);
+  redrawWhenChairLoads(render);
+  updateSceneLabel();
   resizeCanvas();
+  updateIdleScene();
 }
