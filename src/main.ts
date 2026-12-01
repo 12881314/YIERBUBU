@@ -3,6 +3,8 @@ import { keyAtPoint, keyForCode, keyPoint, type Facing, type KeyPlacement } from
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
 import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs, fishingFramesReady } from './fishing';
+import { easeInOut, fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
+import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { redrawWhenChairLoads } from './swivelChair';
 import { seatedReferenceReady } from './chairLimbs';
 
@@ -17,9 +19,7 @@ const rapidKeyGapMs = 300;
 const sweatDelayMs = 3_000;
 const sweatFadeMs = 240;
 const fishingIdleMs = 2 * 60_000;
-const fishingEnterMs = 1_740;
 const fishingExitMs = 1_340;
-const fishingHandoff = 0.79;
 const fishingCycleStartMs = fishingEnterMs * fishingHandoff;
 const fishingEntryOffsetMs = 62;
 
@@ -141,11 +141,6 @@ function approach(value: number, target: number, blend: number, tolerance: numbe
   return Math.abs(next - target) < tolerance ? target : next;
 }
 
-function easeInOut(progress: number): number {
-  const t = Math.min(1, Math.max(0, progress));
-  return t * t * (3 - 2 * t);
-}
-
 function startBearScene(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
@@ -153,6 +148,8 @@ function startBearScene(
   characters: HTMLFieldSetElement,
 ): void {
   let character = syncCharacter();
+  let selectedCharacter = character;
+  let characterSwitch: { to: Character; startedAt: number } | null = null;
   let facing: Facing = 'left';
   const header = characters.closest('header')!;
   if (petWindow) {
@@ -180,7 +177,7 @@ function startBearScene(
   const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
   const right: HandMotion = { ...left };
   const headRub: HeadRubMotion = { x: 0, y: 0, amount: 0 };
-  let headHitArea: HeadHitArea;
+  let headHitArea: HeadHitArea | null = null;
   let headRubGesture: HeadRubGesture | null = null;
   let pendingKeyTap: PendingKeyTap | null = null;
   let pointer: MousePosition | null = null;
@@ -229,6 +226,13 @@ function startBearScene(
     };
     const fishing = fishingMotionAt(now);
     const amount = fishing && fishingFramesReady() && (reducedMotion.matches || seatedReferenceReady()) ? fishing.amount : 0;
+    updateCharacterSwitch(now, amount === 0);
+    if (characterSwitch) {
+      headHitArea = null;
+      fishingFrameVisible = false;
+      drawCharacterSwitch(ctx, now - characterSwitch.startedAt, character, characterSwitch.to, facing, depths, mouse);
+      return;
+    }
     fishingFrameVisible = amount >= fishingHandoff;
     if (!fishing || amount === 0) {
       headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing, headRub, sweatMotion);
@@ -252,30 +256,8 @@ function startBearScene(
       }
       return;
     }
-    // 先退到桌沿外露出全身，停一拍之后才动脚。
-    const push = Math.sin(Math.PI * easeInOut((amount - 0.04) / 0.27));
-    const roll = easeInOut((amount - 0.08) / 0.23) * (1 - easeInOut((amount - 0.57) / 0.19));
-    const swivel = easeInOut((amount - 0.21) / 0.52);
-    const bank = Math.sin(Math.PI * swivel);
-    const scale = 1 - 0.23 * roll;
-    const camera = new DOMMatrix()
-      .translate(315 + 18 * roll, 256 - 84 * roll + 4 * push)
-      .rotate(-4 * bank)
-      .scale(scale * (1 - 0.035 * bank), scale * (1 - 0.025 * push))
-      .translate(-315, -256);
-    // 臀部先在坐垫上向靠背侧挪，脚离开坐面后重心再向桌边收回。
-    const weightShift = easeInOut((amount - 0.38) / 0.10) * (1 - easeInOut((amount - 0.56) / 0.18));
-    const hipsForward = easeInOut((amount - 0.56) / 0.14) * (1 - easeInOut((amount - 0.72) / 0.07));
-    const feet = [easeInOut((amount - 0.46) / 0.27), easeInOut((amount - 0.50) / 0.25)] as const;
-    const tableReach = easeInOut((amount - 0.61) / 0.15);
-    const desk = easeInOut((amount - 0.60) / 0.16);
-    const scoop = easeInOut((amount - 0.65) / (fishingHandoff - 0.65));
-    const seatBlend = easeInOut((amount - 0.08) / 0.14);
-    const headAlign = easeInOut((amount - 0.53) / 0.15);
-    const bodyScale = 1 + 0.14 * roll;
-    const chair = { camera, swivel, headAlign, scoop, feet, weightShift, hipsForward, tableReach, desk, seatBlend, bodyScale };
     headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing,
-      headRub, sweatMotion, chair);
+      headRub, sweatMotion, fishingChairMotion(amount));
   }
 
   function syncCharacter(): Character {
@@ -283,7 +265,35 @@ function startBearScene(
   }
 
   function updateSceneLabel(): void {
-    canvas.setAttribute('aria-label', fishingStartedAt === null ? `${character}坐在键盘和鼠标前` : `${character}正在摸鱼`);
+    const label = characterSwitch ? `${character}正在交接给${characterSwitch.to}`
+      : fishingStartedAt === null ? `${character}坐在键盘和鼠标前` : `${character}正在摸鱼`;
+    canvas.setAttribute('aria-label', label);
+  }
+
+  function updateCharacterSwitch(now: number, canStart: boolean): void {
+    if (!characterSwitch && selectedCharacter === character) return;
+
+    const animateSwitch = !reducedMotion.matches && switchSpritesReady() && seatedReferenceReady();
+    if (!animateSwitch) {
+      characterSwitch = null;
+      character = selectedCharacter;
+      updateSceneLabel();
+      status.textContent = `已选择${character}`;
+      return;
+    }
+
+    if (characterSwitch && now - characterSwitch.startedAt >= characterSwitchMs) {
+      character = characterSwitch.to;
+      characterSwitch = null;
+      updateSceneLabel();
+      status.textContent = `已选择${character}`;
+    }
+    // 快速切回时先完成当前交接，再按最后一次选择继续。
+    if (!characterSwitch && selectedCharacter !== character && canStart) {
+      characterSwitch = { to: selectedCharacter, startedAt: now };
+      updateSceneLabel();
+      status.textContent = `正在切换到${selectedCharacter}`;
+    }
   }
 
   function updateIdleScene(): void {
@@ -328,10 +338,11 @@ function startBearScene(
   characters.addEventListener('change', () => {
     recordActivity();
     if (stopHeadRub()) scheduleMotion();
-    character = syncCharacter();
-    updateSceneLabel();
+    finishKeyTap(false);
+    canvas.classList.remove('head-rub-hover');
+    selectedCharacter = syncCharacter();
     render();
-    status.textContent = `已选择${character}`;
+    if (characterSwitch) scheduleMotion();
   });
 
   function resizeCanvas(): void {
@@ -417,7 +428,9 @@ function startBearScene(
 
     const handsMoving = updateScene(seconds);
     const fishingEntering = !document.hidden && fishingStartedAt !== null && time - fishingStartedAt < fishingEnterMs;
-    if (keysMoving || handsMoving || sweat || fishingExit || fishingEntering) frameId = requestAnimationFrame(animate);
+    if (keysMoving || handsMoving || sweat || fishingExit || fishingEntering || characterSwitch) {
+      frameId = requestAnimationFrame(animate);
+    }
     else previousTime = 0;
   }
 
@@ -431,7 +444,7 @@ function startBearScene(
       if (motion.progress === 0) motions.delete(key);
     }
     updateScene(changeKeySeconds, true);
-    if (!reducedMotion.matches && (sweat || fishingExit)) scheduleMotion();
+    if (!reducedMotion.matches && (sweat || fishingExit || characterSwitch)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
@@ -584,6 +597,7 @@ function startBearScene(
   }
 
   function isOnHead(point: MousePosition): boolean {
+    if (!headHitArea) return false;
     ctx.save();
     ctx.setTransform(headHitArea.transform);
     const hit = ctx.isPointInPath(headHitArea.path, point.x * canvas.width / scene.width, point.y * canvas.height / scene.height);
@@ -623,7 +637,7 @@ function startBearScene(
     if (event.button !== 0) return;
     if (petWindow) header.hidden = true;
     const point = scenePoint(event);
-    const key = fishingFrameVisible ? undefined : keyAtPoint(point.x, point.y);
+    const key = fishingFrameVisible || characterSwitch ? undefined : keyAtPoint(point.x, point.y);
     if (!key) {
       if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
         canvas.setPointerCapture(event.pointerId);

@@ -690,7 +690,7 @@ function drawWorkstation(
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   pressDepths: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition, character: Character, facing: Facing, rub: HeadRubMotion,
-  sweat: SweatMotion | null, chair?: ChairMotion,
+  sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1,
 ): HeadHitArea {
   const seatBlend = chair?.seatBlend ?? 0;
   const leftReach = smoothStep(leftMotion?.swing ?? 0);
@@ -787,7 +787,7 @@ export function drawBearScene(
 
   // 桌面固定在键盘所在的位置，椅子带着角色移动，脚抬过桌沿才画到前面。
   if (chair && chair.desk > 0) drawFishingDesk(ctx, chair.desk);
-  drawWorkstation(ctx, pressDepths, mouse, character, 1 - (chair?.desk ?? 0));
+  drawWorkstation(ctx, pressDepths, mouse, character, workstationOpacity * (1 - (chair?.desk ?? 0)));
 
   ctx.save();
   applyBearStyle(ctx, bodyInScene, character);
