@@ -446,7 +446,19 @@ fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
     tray.set_menu(Some(menu))?;
     tray.on_menu_event(move |app, event| {
         if event.id() == "quit" {
-            app.exit(0);
+            static EXITING: AtomicBool = AtomicBool::new(false);
+            if EXITING.swap(true, Ordering::Relaxed) {
+                return;
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.emit("pet-exit", ());
+            }
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(2850));
+                handle.exit(0);
+            });
             return;
         }
         let Some(window) = app.get_webview_window("main") else {

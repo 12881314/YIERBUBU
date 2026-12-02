@@ -386,18 +386,28 @@ export function drawEntrance(
     bodyPaths = drawRestingTorsoAndPaw(ctx, character, pose.torsoAlpha);
   }
   if (pose.torsoAlpha < 0.99) {
+    const entranceTorso = new Path2D();
+    entranceTorso.moveTo(74, 144);
+    entranceTorso.bezierCurveTo(64, 155, 62, 173, 66, 188);
+    entranceTorso.lineTo(178, 188);
+    entranceTorso.bezierCurveTo(182, 173, 180, 155, 170, 144);
+    entranceTorso.closePath();
+
+    const torsoTransform = new DOMMatrix()
+      .translate(122, 145 + pose.dropY)
+      .scale(pose.scaleX, pose.scaleY)
+      .translate(-122, -145);
+
     ctx.save();
     ctx.globalAlpha *= 1 - pose.torsoAlpha;
-    ctx.translate(0, pose.dropY);
-    ctx.beginPath();
-    ctx.moveTo(86, 146);
-    ctx.quadraticCurveTo(79, 165, 81, 185);
-    ctx.lineTo(161, 185);
-    ctx.quadraticCurveTo(163, 165, 156, 146);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    ctx.transform(torsoTransform.a, torsoTransform.b, torsoTransform.c, torsoTransform.d, torsoTransform.e, torsoTransform.f);
+    ctx.fill(entranceTorso);
+    ctx.stroke(entranceTorso);
     ctx.restore();
+
+    const transformedTorso = new Path2D();
+    transformedTorso.addPath(entranceTorso, torsoTransform);
+    bodyPaths.push(transformedTorso);
   }
 
   if (!isBubu && pose.collarVis > 0.01) {
@@ -481,7 +491,7 @@ export function drawEntrance(
     ctx.save();
     if (pose.sideMix > 0.5) ctx.clip(bubuHeadStrokeClip, 'evenodd');
     ctx.stroke(paths.cheeks);
-    if (pose.sideMix > 0.5 && bodyPaths.length > 0) {
+    if (bodyPaths.length > 0) {
       const toHead = headTransform.inverse();
       for (const body of bodyPaths) {
         const outside = new Path2D();

@@ -16,7 +16,7 @@ body {
 
 .bear-app {
   width: min(100%, 620px);
-  max-width: max(300px, calc((100vh - 150px) * 6 / 5));
+  max-width: max(300px, calc((100vh - 180px) * 6 / 5));
 }
 
 .scene-header {
@@ -111,12 +111,26 @@ h1 {
 
 .visually-hidden {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   margin: -1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+:root.desktop-pet {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  scrollbar-width: none;
+}
+
+:root.desktop-pet::-webkit-scrollbar,
+.desktop-pet body::-webkit-scrollbar {
+  display: none;
 }
 
 :root.desktop-pet,
@@ -126,19 +140,25 @@ h1 {
 
 .desktop-pet body {
   display: block;
+  width: 100%;
+  height: 100%;
   min-height: 0;
   padding: 0;
   overflow: hidden;
   user-select: none;
 }
 
-.desktop-pet .bear-app {
-  width: 100vw;
+.desktop-pet .bear-app,
+.desktop-pet .scene-stage {
+  width: 100%;
+  height: 100%;
   max-width: none;
+  overflow: hidden;
 }
 
 .desktop-pet #bear-scene {
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   border-radius: 0;
   cursor: grab;
   touch-action: none;

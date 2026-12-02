@@ -11,6 +11,7 @@ import {
 } from './idleActions';
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { drawEntrance, entranceMs } from './entrance';
+import { drawExit, exitMs, redrawWhenExitLoads } from './exit';
 import { redrawWhenChairLoads } from './swivelChair';
 import { seatedReferenceReady } from './chairLimbs';
 import { showKeyProjection } from './keyProjection';
@@ -216,6 +217,7 @@ async function startBearScene(
   let facing: Facing = 'left';
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let entranceStartedAt: number | null = reducedMotion.matches || document.hidden ? null : performance.now();
+  let exitStartedAt: number | null = null;
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
   const depths = new Map<KeyPlacement, number>();
@@ -346,7 +348,7 @@ async function startBearScene(
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
     idleTimerAt = Infinity;
-    if (document.hidden || !inputEnabled || entranceStartedAt !== null) return;
+    if (document.hidden || !inputEnabled || entranceStartedAt !== null || exitStartedAt !== null) return;
 
     if (!activeIdle) {
       if (pendingSleep || idleExit) return;
@@ -401,6 +403,13 @@ async function startBearScene(
     const now = performance.now();
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
+    if (exitStartedAt !== null) {
+      const elapsed = Math.min(now - exitStartedAt, exitMs);
+      headHitArea = null;
+      fishingFrameVisible = false;
+      drawExit(ctx, elapsed, character, depths, mouse);
+      return;
+    }
     if (entranceStartedAt !== null) {
       const elapsed = now - entranceStartedAt;
       if (elapsed < entranceMs) {
@@ -465,7 +474,8 @@ async function startBearScene(
   }
 
   function updateSceneLabel(): void {
-    const label = entranceStartedAt !== null ? `${character}正在从键盘后粗现`
+    const label = exitStartedAt !== null ? `${character}正在蹬桌下班`
+      : entranceStartedAt !== null ? `${character}正在从键盘后粗现`
       : characterSwitch ? `${character}正在交接给${characterSwitch.to}`
       : activeIdle === null ? `${character}坐在键盘和鼠标前` : `${character}${idleDescriptions[activeIdle.kind]}`;
     canvas.setAttribute('aria-label', label);
@@ -509,7 +519,7 @@ async function startBearScene(
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
     idleTimerAt = Infinity;
-    if (document.hidden || !inputEnabled || entranceStartedAt !== null) return;
+    if (document.hidden || !inputEnabled || entranceStartedAt !== null || exitStartedAt !== null) return;
 
     const now = performance.now();
     if (activeIdle === null) {
@@ -658,7 +668,7 @@ async function startBearScene(
     const handsMoving = updateScene(seconds);
     const idleEntering = !document.hidden && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null) {
+    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -678,7 +688,7 @@ async function startBearScene(
       if (motion.progress === 0) motions.delete(key);
     }
     updateScene(changeKeySeconds, true);
-    if (!reducedMotion.matches && (sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null)) scheduleMotion();
+    if (!reducedMotion.matches && (sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
@@ -741,7 +751,7 @@ async function startBearScene(
   }
 
   window.addEventListener('keydown', (event) => {
-    if (!inputEnabled) return;
+    if (!inputEnabled || exitStartedAt !== null) return;
     recordActivity();
     if (event.target instanceof Element && header.contains(event.target)
       && (event.code === 'Space' || event.code === 'Enter' || event.code.startsWith('Arrow'))) return;
@@ -752,7 +762,7 @@ async function startBearScene(
   });
 
   window.addEventListener('keyup', (event) => {
-    if (!inputEnabled) return;
+    if (!inputEnabled || exitStartedAt !== null) return;
     recordActivity();
     const source = `key:${event.code}`;
     if (!inputs.has(source)) return;
@@ -872,7 +882,7 @@ async function startBearScene(
   if (!petWindow) canvas.addEventListener('pointerleave', () => canvas.classList.remove('head-rub-hover'));
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || exitStartedAt !== null) return;
     if (!inputEnabled) {
       if (event.isPrimary) void petWindow?.startDragging();
       return;
@@ -956,7 +966,7 @@ async function startBearScene(
       selectCharacter(payload.character);
     });
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
-      if (!inputEnabled || document.hidden) return;
+      if (!inputEnabled || document.hidden || exitStartedAt !== null) return;
       if (payload.kind !== 'reset') recordActivity();
       if (payload.kind === 'mouse') {
         nativeMouse = true;
@@ -971,6 +981,16 @@ async function startBearScene(
         if (payload.down) hold(source, key, true);
         else release(source);
       }
+    });
+    void petWindow.listen('pet-exit', () => {
+      if (exitStartedAt !== null) return;
+      endEntrance();
+      wakeFromIdle();
+      resetInput();
+      projectionLayer.replaceChildren();
+      exitStartedAt = performance.now();
+      updateSceneLabel();
+      scheduleMotion();
     });
     window.addEventListener('focus', () => resetInput(false));
   }
@@ -990,6 +1010,7 @@ async function startBearScene(
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);
   redrawWhenChairLoads(render);
+  redrawWhenExitLoads(render);
   updateSceneLabel();
   resizeCanvas();
   if (entranceStartedAt !== null) scheduleMotion();
