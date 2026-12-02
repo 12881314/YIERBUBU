@@ -1,32 +1,38 @@
 import type { Character } from './bearScene';
 import {
-  bell, clamp, clipAboveKeyboard, easeInCubic, easeInOutCubic, easeOutCubic, mix, oval, plateau, smoothStep,
+  bell, clamp, clipAboveKeyboard, easeInCubic, easeInOutCubic, easeOutBack, easeOutCubic, mix, oval, plateau, smoothStep,
 } from './drawUtils';
 
-export type DeskIdleKind = 'phone' | 'tea' | 'sleep';
+export type DeskIdleKind = 'phone' | 'tea' | 'boba' | 'sleep';
 export type IdleKind = 'fishing' | DeskIdleKind;
 
 export const idleDelayMs = 2 * 60_000;
 export const deepSleepIdleMs = 8 * 60_000;
 export const deskIdleFrameMs = 33;
-export const teaMinIdleMs = 25_000;
-export const teaMaxIdleMs = 45_000;
-export const teaTriggerChance = 0.35;
-export const teaCooldownMs = 3 * 60_000;
+export const shortIdleMinMs = 25_000;
+export const shortIdleMaxMs = 45_000;
+export const shortIdleTriggerChance = 0.35;
+export const shortIdleCooldownMs = 3 * 60_000;
 
 const phoneEnterMs = 1_650;
 const phoneExitMs = 650;
 const teaEnterMs = 1_250;
 const teaCycleMs = 5_350;
 const teaExitMs = 850;
+const bobaEnterMs = 1_150;
+const bobaCycleMs = 1_080;
+const bobaCycles = 5;
+const bobaExitMs = 800;
 const sleepEnterMs = 2_300;
 const sleepExitMs = 950;
 
 export const teaDurationMs = teaEnterMs + teaCycleMs;
+export const bobaDurationMs = bobaEnterMs + bobaCycleMs * bobaCycles;
 
 export const deskIdleEnterMs: Record<DeskIdleKind, number> = {
   phone: phoneEnterMs,
   tea: teaEnterMs,
+  boba: bobaEnterMs,
   sleep: sleepEnterMs,
 };
 
@@ -85,9 +91,28 @@ export interface TeaPose {
   breathPuff: number;
 }
 
+export interface BobaPose {
+  armReach: number;
+  cupLift: number;
+  suck: number;
+  blink: number;
+  mouthLatch: number;
+  headDx: number;
+  headDy: number;
+  headRot: number;
+  headSquashX: number;
+  headSquashY: number;
+  slosh: number;
+  pearlFloat: number;
+  textAlpha: number;
+  textScale: number;
+  textStep: number;
+}
+
 export type DeskIdlePose =
   | { kind: 'phone'; pose: PhonePose }
   | { kind: 'tea'; pose: TeaPose }
+  | { kind: 'boba'; pose: BobaPose }
   | { kind: 'sleep'; pose: SleepPose };
 
 const ink = '#48241c';
@@ -534,9 +559,138 @@ function teaExitPoseAt(exitElapsedMs: number, from: TeaPose): TeaPose | null {
   };
 }
 
+function bobaPoseAt(elapsedMs: number, reducedMotion: boolean): BobaPose {
+  if (reducedMotion) {
+    return {
+      armReach: 1,
+      cupLift: 1,
+      suck: 0.5,
+      blink: 0,
+      mouthLatch: 1,
+      headDx: 0,
+      headDy: 0.5,
+      headRot: -0.01,
+      headSquashX: 0.99,
+      headSquashY: 1.01,
+      slosh: 0,
+      pearlFloat: 0,
+      textAlpha: 1,
+      textScale: 1,
+      textStep: 0,
+    };
+  }
+
+  if (elapsedMs < bobaEnterMs) {
+    const p = elapsedMs / bobaEnterMs;
+    const armReach = easeInOutCubic(p / 0.78);
+    const cupLift = easeOutCubic((p - 0.12) / 0.76);
+    const mouthLatch = smoothStep((p - 0.72) / 0.24);
+    const textAlpha = smoothStep((p - 0.80) / 0.20);
+    const textScale = easeOutBack((p - 0.80) / 0.20, 1.8);
+
+    return {
+      armReach,
+      cupLift,
+      suck: 0,
+      blink: 0,
+      mouthLatch,
+      headDx: -0.6 * armReach * (1 - cupLift),
+      headDy: 1.4 * cupLift,
+      headRot: -0.015 * cupLift,
+      headSquashX: 1,
+      headSquashY: 1,
+      slosh: 0,
+      pearlFloat: 0,
+      textAlpha,
+      textScale,
+      textStep: 0,
+    };
+  }
+
+  // 还原 675.gif 节奏：12 帧 × 90ms = 1080ms 一轮（每 360ms 吸一口，第 3 口顶点快速眨眼）。
+  const activeMs = elapsedMs - bobaEnterMs;
+  const loopMs = activeMs % bobaCycleMs;
+  const suckPhase = (loopMs % 360) / 360;
+  const suck = 0.5 - 0.5 * Math.cos(suckPhase * Math.PI * 2);
+  const blink = plateau(loopMs, 840, 875, 955, 995);
+  const textStep = Math.floor((activeMs + 90) / 180) % 2;
+
+  return {
+    armReach: 1,
+    cupLift: 1,
+    suck,
+    blink,
+    mouthLatch: 1,
+    headDx: 0.4 * suck,
+    headDy: 1.4 - 1.9 * suck,
+    headRot: -0.015 + 0.012 * suck,
+    headSquashX: 1 - 0.028 * suck,
+    headSquashY: 1 + 0.032 * suck,
+    slosh: Math.sin(activeMs * 0.012),
+    pearlFloat: Math.sin(activeMs * 0.017),
+    textAlpha: 1,
+    textScale: 1 + 0.03 * suck,
+    textStep,
+  };
+}
+
+function bobaExitPoseAt(exitElapsedMs: number, from: BobaPose): BobaPose | null {
+  const lifted = from.cupLift > 0.12;
+  const duration = lifted ? bobaExitMs : 260;
+  if (exitElapsedMs >= duration) return null;
+
+  const p = clamp(exitElapsedMs / duration, 0, 1);
+  if (!lifted) {
+    const keep = 1 - smoothStep(p);
+    return {
+      armReach: from.armReach * keep,
+      cupLift: from.cupLift * keep,
+      suck: 0,
+      blink: 0,
+      mouthLatch: 0,
+      headDx: from.headDx * keep,
+      headDy: from.headDy * keep,
+      headRot: from.headRot * keep,
+      headSquashX: 1,
+      headSquashY: 1,
+      slosh: 0,
+      pearlFloat: 0,
+      textAlpha: 0,
+      textScale: 1,
+      textStep: from.textStep,
+    };
+  }
+
+  const textFade = 1 - smoothStep(p / 0.22);
+  const suckFade = 1 - smoothStep(p / 0.28);
+  const latchFade = 1 - smoothStep(p / 0.30);
+  const cupLift = from.cupLift * (1 - easeInOutCubic((p - 0.08) / 0.72));
+  const armReach = from.armReach * (1 - easeInOutCubic((p - 0.16) / 0.84));
+  const headKeep = 1 - smoothStep(p / 0.60);
+
+  return {
+    armReach,
+    cupLift,
+    suck: from.suck * suckFade,
+    blink: 0,
+    mouthLatch: from.mouthLatch * latchFade,
+    headDx: from.headDx * headKeep,
+    headDy: from.headDy * headKeep,
+    headRot: from.headRot * headKeep,
+    headSquashX: mix(1, from.headSquashX, suckFade),
+    headSquashY: mix(1, from.headSquashY, suckFade),
+    slosh: 0,
+    pearlFloat: 0,
+    textAlpha: from.textAlpha * textFade,
+    textScale: mix(0.88, from.textScale, textFade),
+    textStep: from.textStep,
+  };
+}
+
 export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, reducedMotion: boolean): DeskIdlePose {
   if (kind === 'phone') return { kind: 'phone', pose: phonePoseAt(elapsedMs, reducedMotion) };
   if (kind === 'tea') return { kind: 'tea', pose: teaPoseAt(elapsedMs, reducedMotion) };
+  if (kind === 'boba') return { kind: 'boba', pose: bobaPoseAt(elapsedMs, reducedMotion) };
   return { kind: 'sleep', pose: sleepPoseAt(elapsedMs, reducedMotion) };
 }
 
@@ -548,6 +702,10 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
   if (from.kind === 'tea') {
     const pose = teaExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'tea', pose } : null;
+  }
+  if (from.kind === 'boba') {
+    const pose = bobaExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'boba', pose } : null;
   }
   const pose = sleepExitPoseAt(exitElapsedMs, from.pose);
   return pose ? { kind: 'sleep', pose } : null;
@@ -1194,4 +1352,243 @@ export function drawTeaMugAndArms(
   }
 
   ctx.restore();
+}
+
+export function drawBobaEye(ctx: CanvasRenderingContext2D, cx: number, cy: number, blink: number, suck: number): void {
+  ctx.fillStyle = ink;
+  const eyeY = cy - suck * 0.9;
+  if (blink > 0.4) {
+    ctx.beginPath();
+    ctx.roundRect(cx - 7.8, eyeY - 1.6, 15.6, 3.2, 1.6);
+    ctx.fill();
+    return;
+  }
+  const rx = mix(6.9, 7.6, blink * 2);
+  const ry = mix(7.2, 2.2, blink * 2);
+  oval(ctx, cx, eyeY, rx, ry);
+}
+
+export function drawBobaCupAndArms(
+  ctx: CanvasRenderingContext2D,
+  character: Character,
+  pose: BobaPose,
+  headTransform: DOMMatrix,
+  bearToScene: DOMMatrix,
+): void {
+  if (pose.armReach <= 0.005 && pose.cupLift <= 0.005 && pose.textAlpha <= 0.01) return;
+  const fur = furColors[character];
+  const { armReach: reach, cupLift: lift, suck } = pose;
+
+  if (reach > 0.005 || lift > 0.005) {
+    ctx.save();
+    clipAboveKeyboard(ctx, -0.8);
+    ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
+
+    const liftY = (1 - lift) * 44;
+    const cupX = 109.5;
+    const cupY = 146.5 + liftY - suck * 1.1;
+    const cupRot = -0.02 + suck * 0.01;
+    const topHW = 15.5;
+    const botHW = 11.8;
+    const bodyTop = -14;
+    const bodyBot = 17.0;
+
+    if (lift > 0.005) {
+      const mouthWorldPt = headTransform.transformPoint({ x: 111, y: 114.5 - suck * 0.9 });
+      ctx.save();
+      ctx.translate(cupX, cupY);
+      ctx.rotate(cupRot);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // 浅蓝粗吸管：从杯盖中间竖直向上伸入小熊的 ω 嘴中。
+      const inv = new DOMMatrix().rotate(-cupRot * 180 / Math.PI).translate(-cupX, -cupY);
+      const localMouth = inv.transformPoint(mouthWorldPt);
+      const strawTopX = mix(0.6, localMouth.x, pose.mouthLatch * 0.75 + 0.25);
+      const strawTopY = mix(-30.5, localMouth.y + 0.8, pose.mouthLatch);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(-2.4, -18.5);
+      ctx.lineTo(strawTopX - 2.3, strawTopY);
+      ctx.lineTo(strawTopX + 2.3, strawTopY);
+      ctx.lineTo(2.4, -18.5);
+      ctx.closePath();
+      ctx.fillStyle = '#a1e5f8';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+      ctx.restore();
+
+      const cupPath = new Path2D();
+      cupPath.moveTo(-topHW, bodyTop);
+      cupPath.lineTo(topHW, bodyTop);
+      cupPath.lineTo(botHW, bodyBot - 4);
+      cupPath.quadraticCurveTo(botHW, bodyBot + 1, botHW - 4.5, bodyBot + 1.5);
+      cupPath.quadraticCurveTo(0, bodyBot + 3.2, -botHW + 4.5, bodyBot + 1.5);
+      cupPath.quadraticCurveTo(-botHW, bodyBot + 1, -botHW, bodyBot - 4);
+      cupPath.closePath();
+
+      ctx.fillStyle = '#fffefd';
+      ctx.fill(cupPath);
+
+      ctx.save();
+      ctx.clip(cupPath);
+
+      // 杯内上段空气区隐约可见吸管延伸。
+      ctx.fillStyle = '#bcebfb';
+      ctx.fillRect(-2.1, bodyTop, 4.2, 8);
+      ctx.strokeStyle = 'rgba(72, 36, 28, 0.35)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-2.1, bodyTop);
+      ctx.lineTo(-2.1, bodyTop + 7.5);
+      ctx.moveTo(2.1, bodyTop);
+      ctx.lineTo(2.1, bodyTop + 7.5);
+      ctx.stroke();
+
+      // 暖奶咖色奶茶液面（随吸吮微晃）。
+      const liquidY = bodyTop + 6.8 + suck * 0.9;
+      const wave = pose.slosh * 0.7;
+      ctx.beginPath();
+      ctx.moveTo(-topHW - 2, liquidY);
+      ctx.quadraticCurveTo(-topHW * 0.4, liquidY + 1.6 + wave, 0, liquidY + 0.6);
+      ctx.quadraticCurveTo(topHW * 0.4, liquidY - 0.5 - wave, topHW + 2, liquidY + 0.5);
+      ctx.lineTo(topHW + 2, bodyBot + 6);
+      ctx.lineTo(-topHW - 2, bodyBot + 6);
+      ctx.closePath();
+      ctx.fillStyle = '#e2bca4';
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(182, 132, 102, 0.22)';
+      ctx.fillRect(-topHW, bodyBot - 11, topHW * 2, 15);
+
+      ctx.beginPath();
+      ctx.moveTo(-topHW, liquidY);
+      ctx.quadraticCurveTo(0, liquidY + 2.0 + wave * 0.5, topHW, liquidY + 0.4);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // 杯底双排共 7 颗深棕珍珠，全部位于键盘后沿上方。
+      const pearls = [
+        { x: -6.0, y: bodyBot - 8.5 + pose.pearlFloat * 0.35, r: 2.5 },
+        { x: 0.2, y: bodyBot - 9.0 - pose.pearlFloat * 0.45, r: 2.55 },
+        { x: 6.2, y: bodyBot - 8.3 + pose.pearlFloat * 0.3, r: 2.45 },
+        { x: -7.6, y: bodyBot - 2.9, r: 2.45 },
+        { x: -2.5, y: bodyBot - 2.3, r: 2.55 },
+        { x: 2.6, y: bodyBot - 2.4, r: 2.55 },
+        { x: 7.6, y: bodyBot - 3.0, r: 2.45 },
+      ];
+      for (const pearl of pearls) {
+        ctx.fillStyle = '#754845';
+        oval(ctx, pearl.x, pearl.y, pearl.r, pearl.r * 0.96);
+        ctx.strokeStyle = 'rgba(72, 36, 28, 0.55)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 240, 232, 0.42)';
+        oval(ctx, pearl.x - 0.7, pearl.y - 0.7, 0.72, 0.55);
+      }
+
+      // 杯壁高光。
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.beginPath();
+      ctx.roundRect(-topHW + 3.2, bodyTop + 2.5, 3.2, 24, 1.6);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 3.2;
+      ctx.stroke(cupPath);
+
+      // 白色扁圆杯盖。
+      const lidW = topHW * 2 + 5.5;
+      const lidH = 6.2;
+      ctx.beginPath();
+      ctx.roundRect(-lidW / 2, bodyTop - lidH + 0.5, lidW, lidH, 3.0);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 3.1;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 双胖爪抱紧奶茶杯两侧。
+    const cosR = Math.cos(cupRot);
+    const sinR = Math.sin(cupRot);
+    const cupPt = (lx: number, ly: number) => ({
+      x: cupX + lx * cosR - ly * sinR,
+      y: cupY + lx * sinR + ly * cosR,
+    });
+
+    const leftTarget = cupPt(-topHW + 0.5, 3.2);
+    const leftPalmX = mix(75, leftTarget.x, reach);
+    const leftPalmY = mix(178, leftTarget.y, lift);
+    const leftShX = mix(76, 80, lift);
+    const leftShY = mix(176, 163, lift);
+    drawChubbyBearArm(ctx, fur, leftShX, leftShY, leftPalmX, leftPalmY, 8.8, -1.6 * reach, 2.8);
+
+    const rightTarget = cupPt(topHW - 0.5, 2.8);
+    const rightPalmX = mix(154, rightTarget.x, reach);
+    const rightPalmY = mix(178, rightTarget.y, lift);
+    const rightShX = mix(162, 157, lift);
+    const rightShY = mix(176, 163, lift);
+    drawChubbyBearArm(ctx, fur, rightShX, rightShY, rightPalmX, rightPalmY, 9.0, 2.2 * reach, 3.8);
+
+    ctx.restore();
+  }
+
+  // 含住吸管时，将 ω 小嘴描边叠在吸管顶端上方，呈现吸管插进嘴里的遮挡关系。
+  if (pose.mouthLatch >= 0.5) {
+    ctx.save();
+    ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
+    ctx.transform(headTransform.a, headTransform.b, headTransform.c, headTransform.d, headTransform.e, headTransform.f);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.9;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const pinch = suck * 1.1;
+    const liftMouth = suck * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(103.5 + pinch, 113.2 - liftMouth);
+    ctx.bezierCurveTo(104.5 + pinch, 117.4 - liftMouth, 109.2, 117.2 - liftMouth, 111, 113.0 - liftMouth);
+    ctx.bezierCurveTo(112.8, 117.2 - liftMouth, 117.5 - pinch, 117.4 - liftMouth, 118.5 - pinch, 113.2 - liftMouth);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 头顶左右手绘「滋~ 滋~」字样，带白色外描边适配透明桌宠深浅壁纸。
+  if (pose.textAlpha > 0.01) {
+    ctx.save();
+    ctx.globalAlpha *= pose.textAlpha;
+    ctx.font = '900 32px "ZCOOL KuaiLe", "YouYuan", "PingFang SC", "Microsoft YaHei UI", "Hiragino Sans GB", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const step = pose.textStep;
+    const items = [
+      { x: 204 + (step ? -2.5 : 1.5), y: 38 + (step ? -2.0 : 1.5), rot: step ? -0.10 : -0.04 },
+      { x: 374 + (step ? 2.5 : -1.5), y: 40 + (step ? -1.5 : 2.0), rot: step ? 0.08 : 0.02 },
+    ];
+    for (const item of items) {
+      ctx.save();
+      ctx.translate(item.x, item.y);
+      ctx.rotate(item.rot);
+      ctx.scale(pose.textScale, pose.textScale);
+      ctx.lineWidth = 8.5;
+      ctx.strokeStyle = '#ffffff';
+      ctx.strokeText('滋~', 0, 0);
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = ink;
+      ctx.fillStyle = ink;
+      ctx.strokeText('滋~', 0, 0);
+      ctx.fillText('滋~', 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
 }

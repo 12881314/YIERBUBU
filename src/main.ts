@@ -5,8 +5,9 @@ import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea,
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs, fishingFramesReady } from './fishing';
 import { easeInOut, fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
 import {
-  deepSleepIdleMs, deskIdleEnterMs, deskIdleExitPoseAt, deskIdleFrameMs, deskIdlePoseAt, idleDelayMs, isLateNight,
-  teaCooldownMs, teaDurationMs, teaMaxIdleMs, teaMinIdleMs, teaTriggerChance, type DeskIdlePose, type IdleKind,
+  bobaDurationMs, deepSleepIdleMs, deskIdleEnterMs, deskIdleExitPoseAt, deskIdleFrameMs, deskIdlePoseAt, idleDelayMs,
+  isLateNight, shortIdleCooldownMs, teaDurationMs, shortIdleMaxMs, shortIdleMinMs, shortIdleTriggerChance, type DeskIdlePose,
+  type IdleKind,
 } from './idleActions';
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { drawEntrance, entranceMs } from './entrance';
@@ -75,9 +76,24 @@ interface FishingMotion {
 }
 
 type LongIdleKind = 'fishing' | 'phone';
+type ShortIdleKind = 'tea' | 'boba';
 
-function randomTeaDelay(): number {
-  return teaMinIdleMs + Math.random() * (teaMaxIdleMs - teaMinIdleMs);
+const shortIdleKinds: readonly ShortIdleKind[] = ['tea', 'boba'];
+
+function isShortIdle(kind: IdleKind): kind is ShortIdleKind {
+  return (shortIdleKinds as readonly IdleKind[]).includes(kind);
+}
+
+function shortIdleDuration(kind: ShortIdleKind): number {
+  return kind === 'tea' ? teaDurationMs : bobaDurationMs;
+}
+
+function pickShortIdle(): ShortIdleKind {
+  return shortIdleKinds[Math.floor(Math.random() * shortIdleKinds.length)];
+}
+
+function randomShortIdleDelay(): number {
+  return shortIdleMinMs + Math.random() * (shortIdleMaxMs - shortIdleMinMs);
 }
 
 type IdleExit =
@@ -88,6 +104,7 @@ const idleDescriptions: Record<IdleKind, string> = {
   fishing: '正在摸鱼',
   phone: '正在偷偷玩手机',
   tea: '正在喝热茶',
+  boba: '正在喝珍珠奶茶',
   sleep: '正在打瞌睡',
 };
 
@@ -223,9 +240,9 @@ async function startBearScene(
   let idleExit: IdleExit | null = null;
   let pendingSleep = false;
   let lastLongIdle: LongIdleKind | null = null;
-  let lastTeaEndedAt = -Infinity;
-  let teaAttemptedForAt = -1;
-  let teaDelayMs = randomTeaDelay();
+  let lastShortIdleEndedAt = -Infinity;
+  let shortIdleAttemptedForAt = -1;
+  let shortIdleDelayMs = randomShortIdleDelay();
   let idleTimer: number | undefined;
   let idleTimerAt = Infinity;
   let fishingFrameVisible = false;
@@ -284,10 +301,10 @@ async function startBearScene(
 
   function nextIdleWaitMs(now: number): number {
     const longRemaining = lastActivityAt + idleDelayMs - now;
-    if (teaAttemptedForAt !== lastActivityAt) {
-      const teaAt = Math.max(lastActivityAt + teaDelayMs, lastTeaEndedAt + teaCooldownMs);
-      if (teaAt < lastActivityAt + idleDelayMs) {
-        return Math.min(longRemaining, teaAt - now);
+    if (shortIdleAttemptedForAt !== lastActivityAt) {
+      const shortIdleAt = Math.max(lastActivityAt + shortIdleDelayMs, lastShortIdleEndedAt + shortIdleCooldownMs);
+      if (shortIdleAt < lastActivityAt + idleDelayMs) {
+        return Math.min(longRemaining, shortIdleAt - now);
       }
     }
     return longRemaining;
@@ -304,7 +321,7 @@ async function startBearScene(
   function beginIdleExit(now: number, queueSleep = false): void {
     if (!activeIdle) return;
     const elapsedMs = now - activeIdle.startedAt;
-    if (activeIdle.kind === 'tea') lastTeaEndedAt = now;
+    if (isShortIdle(activeIdle.kind)) lastShortIdleEndedAt = now;
     if (!reducedMotion.matches) {
       idleExit = activeIdle.kind === 'fishing'
         ? { kind: 'fishing', at: now, elapsedMs }
@@ -337,23 +354,23 @@ async function startBearScene(
       return;
     }
 
-    if (activeIdle.kind === 'tea') {
-      const teaRemaining = activeIdle.startedAt + teaDurationMs - now;
-      if (teaRemaining <= 0) {
+    if (isShortIdle(activeIdle.kind)) {
+      const remaining = activeIdle.startedAt + shortIdleDuration(activeIdle.kind) - now;
+      if (remaining <= 0) {
         beginIdleExit(now);
         scheduleMotion();
         if (reducedMotion.matches) scheduleIdleTick(now);
         return;
       }
       if (reducedMotion.matches) {
-        armIdleTimer(now, teaRemaining);
+        armIdleTimer(now, remaining);
         return;
       }
       const elapsed = now - activeIdle.startedAt;
-      const enterMs = deskIdleEnterMs.tea;
+      const enterMs = deskIdleEnterMs[activeIdle.kind];
       if (elapsed < enterMs) scheduleMotion();
       const wait = elapsed < enterMs ? enterMs - elapsed : deskIdleFrameMs;
-      armIdleTimer(now, Math.min(wait, teaRemaining));
+      armIdleTimer(now, Math.min(wait, remaining));
       return;
     }
 
@@ -504,14 +521,14 @@ async function startBearScene(
       if (now >= lastActivityAt + idleDelayMs) {
         startIdle(pickLongIdle(now), now);
       } else if (
-        teaAttemptedForAt !== lastActivityAt
-        && now - lastTeaEndedAt >= teaCooldownMs
-        && now >= lastActivityAt + teaDelayMs
+        shortIdleAttemptedForAt !== lastActivityAt
+        && now - lastShortIdleEndedAt >= shortIdleCooldownMs
+        && now >= lastActivityAt + shortIdleDelayMs
       ) {
-        teaAttemptedForAt = lastActivityAt;
-        teaDelayMs = randomTeaDelay();
-        if (Math.random() < teaTriggerChance) {
-          startIdle('tea', now);
+        shortIdleAttemptedForAt = lastActivityAt;
+        shortIdleDelayMs = randomShortIdleDelay();
+        if (Math.random() < shortIdleTriggerChance) {
+          startIdle(pickShortIdle(), now);
         } else {
           scheduleIdleTick(now);
           return;

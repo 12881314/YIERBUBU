@@ -4,8 +4,9 @@ import { drawSwivelChair, type ChairMotion } from './swivelChair';
 import { drawChairFeet, drawChairHands, drawChairTorso, seatedWeight } from './chairLimbs';
 import { clipAboveDesk, drawFishingDesk, drawFishingFeet, drawScoopingFish } from './fishing';
 import {
-  drawMorphEye, drawPhoneAndPaws, drawPhoneBrows, drawRightFoldedForearm, drawShockSparks, drawSleepMouth,
-  drawSleepTorsoAndLeftArm, drawTeaEye, drawTeaMouth, drawTeaMugAndArms, drawZzz, type DeskIdlePose,
+  drawBobaCupAndArms, drawBobaEye, drawMorphEye, drawPhoneAndPaws, drawPhoneBrows, drawRightFoldedForearm,
+  drawShockSparks, drawSleepMouth, drawSleepTorsoAndLeftArm, drawTeaEye, drawTeaMouth, drawTeaMugAndArms, drawZzz,
+  type DeskIdlePose,
 } from './idleActions';
 import { clamp, mix, oval, smoothStep } from './drawUtils';
 
@@ -289,12 +290,13 @@ function drawHead(
 
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
+  const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
-  const idleDx = phone ? phone.hunch * 1.4 + phone.headExtraX : tea ? tea.headDx : sleep ? sleep.headDx : 0;
-  const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : sleep ? sleep.headDy : 0;
-  const idleRot = phone ? phone.hunch * 0.02 + phone.headExtraRot : tea ? tea.headRot : sleep ? sleep.headRot : 0;
-  const idleScaleX = phone ? 1 - phone.headSquash : sleep ? sleep.headSquashX : 1;
-  const idleScaleY = phone ? 1 + phone.headSquash : sleep ? sleep.headSquashY : 1;
+  const idleDx = phone ? phone.hunch * 1.4 + phone.headExtraX : tea ? tea.headDx : boba ? boba.headDx : sleep ? sleep.headDx : 0;
+  const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : boba ? boba.headDy : sleep ? sleep.headDy : 0;
+  const idleRot = phone ? phone.hunch * 0.02 + phone.headExtraRot : tea ? tea.headRot : boba ? boba.headRot : sleep ? sleep.headRot : 0;
+  const idleScaleX = phone ? 1 - phone.headSquash : boba ? boba.headSquashX : sleep ? sleep.headSquashX : 1;
+  const idleScaleY = phone ? 1 + phone.headSquash : boba ? boba.headSquashY : sleep ? sleep.headSquashY : 1;
 
   const transform = new DOMMatrix().translateSelf(120 + 1.5 * align, 84 - 2.6 * align)
     .scaleSelf(1 - 0.012 * align, 1 - 0.045 * align).translateSelf(-120, -84)
@@ -337,15 +339,16 @@ function drawHead(
   ctx.save();
   ctx.clip(outline);
   ctx.fillStyle = colors[character].blush;
-  const idleBlushDrop = phone ? phone.hunch * 1.6 : sleep ? sleep.sleepPose * 2.2 : 0;
+  const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : sleep ? sleep.sleepPose * 2.2 : 0;
   const idleBlushX = phone ? phone.gazeX * 0.18 : 0;
+  const bobaBlushIn = boba ? boba.suck * 1.4 : 0;
   const blushDrop = (lookingDown ? 2.5 : 0) + idleBlushDrop;
   const rubFaceY = rub.y * 0.045;
   const leftBlush = centered ? { x: 72.5, y: 129.5 + blushDrop } : {
-    x: mix(56.5 + idleBlushX, 53, rub.amount), y: mix(128 + blushDrop, 120, rub.amount) + rubFaceY,
+    x: mix(56.5 + idleBlushX + bobaBlushIn, 53, rub.amount), y: mix(128 + blushDrop, 120, rub.amount) + rubFaceY,
   };
   const rightBlush = centered ? { x: 171.5, y: 129.5 + blushDrop } : {
-    x: mix(155.5 + idleBlushX, 144, rub.amount), y: mix(130.5 + blushDrop, 117, rub.amount) + rubFaceY,
+    x: mix(155.5 + idleBlushX - bobaBlushIn * 0.7, 144, rub.amount), y: mix(130.5 + blushDrop, 117, rub.amount) + rubFaceY,
   };
   oval(ctx, mix(leftBlush.x, mirrored ? 82 : 65, gather) - 7 * align,
     mix(leftBlush.y, mirrored ? 124 : 112, gather) - 0.5 * align,
@@ -396,6 +399,9 @@ function drawHead(
     } else if (tea && tea.eyeDash > 0.04) {
       drawTeaEye(ctx, 84.5, centered ? 109 : 108.5, tea.eyeDash, true);
       drawTeaEye(ctx, 137.5, centered ? 109 : 109.5, tea.eyeDash, false);
+    } else if (boba) {
+      drawBobaEye(ctx, 84.5, centered ? 109 : 108.5, boba.blink, boba.suck);
+      drawBobaEye(ctx, 137.5, centered ? 109 : 109.5, boba.blink, boba.suck);
     } else {
       oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
       oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
@@ -411,7 +417,7 @@ function drawHead(
       drawSleepMouth(ctx, sleep.sleepMouth, sleep.mouthScale);
     } else if (tea) {
       drawTeaMouth(ctx, tea.mouthMode, tea.mouthBlend, smile);
-    } else {
+    } else if (!boba || boba.mouthLatch < 0.5) {
       ctx.stroke(smile);
     }
     ctx.restore();
@@ -743,8 +749,9 @@ export function drawBearScene(
   const seatBlend = chair?.seatBlend ?? 0;
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
+  const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
-  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : sleep ? sleep.pawFold : 0;
+  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : sleep ? sleep.pawFold : 0;
   const pawFree = 1 - idleBusy;
   const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
   const rightReach = smoothStep(rightMotion?.swing ?? 0) * pawFree;
@@ -786,12 +793,13 @@ export function drawBearScene(
   const tabletop = ctx.getTransform().multiply(bearToScene);
 
   const torsoDx = phone ? phone.hunch * 1.2 + phone.headExtraX * 0.25
-    : tea ? tea.headDx * 0.25 : sleep ? sleep.headDx * 0.22 : 0;
+    : tea ? tea.headDx * 0.25 : boba ? boba.headDx * 0.25 : sleep ? sleep.headDx * 0.22 : 0;
   const torsoDy = phone ? phone.hunch * 7.2 + phone.headExtraY * 0.35
     : tea ? tea.mugLift * 1.5 + Math.min(0, tea.headDy) * 0.25
+    : boba ? boba.cupLift * 1.2
     : sleep ? sleep.sleepPose * 4.2 + Math.min(0, sleep.headDy) * 0.3 : 0;
-  const chairShiftX = phone ? phone.hunch * 1.0 : tea ? tea.mugLift * 0.8 : sleep ? sleep.sleepPose * 2.0 : 0;
-  const chairShiftY = phone ? phone.hunch * 2.2 : tea ? tea.mugLift * 1.2 : sleep ? sleep.sleepPose * 2.5 : 0;
+  const chairShiftX = phone ? phone.hunch * 1.0 : tea ? tea.mugLift * 0.8 : boba ? boba.cupLift * 0.6 : sleep ? sleep.sleepPose * 2.0 : 0;
+  const chairShiftY = phone ? phone.hunch * 2.2 : tea ? tea.mugLift * 1.2 : boba ? boba.cupLift * 0.9 : sleep ? sleep.sleepPose * 2.5 : 0;
   const chairOverlay = !chair && (chairShiftX !== 0 || chairShiftY !== 0)
     ? { camera: new DOMMatrix().translate(chairShiftX * 2, chairShiftY * 2) }
     : chair;
@@ -864,7 +872,8 @@ export function drawBearScene(
       ctx.translate(-114, -151);
     }
     const idleCollarLift = sleep ? Math.min(0, sleep.headDy) * 0.65
-      : tea ? Math.min(0, tea.headDy) * 0.65 : 0;
+      : tea ? Math.min(0, tea.headDy) * 0.65
+      : boba ? Math.min(0, boba.headDy) * 0.55 : 0;
     ctx.translate(rub.x * 0.065 + torsoDx, -neckLift + Math.min(0, rub.y * 0.075) + torsoDy + idleCollarLift);
     ctx.fill(collar);
     ctx.restore();
@@ -909,6 +918,8 @@ export function drawBearScene(
     drawPhoneAndPaws(ctx, character, phone, bearToScene);
   } else if (tea) {
     drawTeaMugAndArms(ctx, character, tea, bearToScene);
+  } else if (boba) {
+    drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene);
   } else if (sleep) {
     drawRightFoldedForearm(ctx, character, sleep, torsoDx, torsoDy, bearToScene);
     // 用原头轮廓在颈肩交界处精准重描右脸颊下沿，避免右脸边缘露白点或双线。
