@@ -2,7 +2,7 @@ import type { Character } from './bearScene';
 import type { ChairMotion } from './swivelChair';
 
 const seated = new Image();
-seated.src = new URL('./assets/seated-667.png', import.meta.url).href;
+seated.src = new URL('./assets/seated-667.webp', import.meta.url).href;
 const tileWidth = 344;
 const tileHeight = 240;
 const scale = 0.30;

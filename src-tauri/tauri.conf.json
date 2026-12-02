@@ -46,7 +46,9 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "publisher": "YIERBUBU",
+    "shortDescription": "一二和布布桌面宠物",
     "icon": ["icons/icon.png", "icons/icon.ico"]
   }
 }

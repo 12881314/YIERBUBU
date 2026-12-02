@@ -8,4 +8,6 @@ Windows 上，右键点击系统托盘里的一二头像，可以打开设置窗
 
 运行 `npm run dev` 可单独在浏览器中预览。两种开发模式默认使用同一个 1420 端口。
 
+在 Windows 上运行 `npm run tauri:build` 可打包生成标准的 NSIS 安装程序（`src-tauri/target/release/bundle/nsis/YIERBUBU_<版本>_x64-setup.exe`），安装到独立目录并在 Windows「已安装的应用」中注册卸载信息及快捷方式。后续升级时更新版本号重新打包，直接运行新安装包即可覆盖安装并保留用户配置（配置保存在 `%APPDATA%\local.yierbubu.app\desktop.json`）。
+
 [一二与布布的标准三视图](docs/reference/yier-bubu.png)是本项目绘制角色的依据。上排是一二，下排是布布，依次为正面、侧面和背面。布布的正面表情是圆眼、小小的双弧嘴和杏色圆脸颊，两侧脸颊下方与身体相连。

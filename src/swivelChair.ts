@@ -13,9 +13,9 @@ export interface ChairMotion {
 }
 
 const chair = new Image();
-chair.src = new URL('./assets/swivel-chair-667.png', import.meta.url).href;
+chair.src = new URL('./assets/swivel-chair-667.webp', import.meta.url).href;
 const pinkChair = new Image();
-pinkChair.src = new URL('./assets/swivel-chair-667-pink.png', import.meta.url).href;
+pinkChair.src = new URL('./assets/swivel-chair-667-pink.webp', import.meta.url).href;
 const sheetWidth = 460;
 const layerHeight = 410;
 const scale = 0.30;

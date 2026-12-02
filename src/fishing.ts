@@ -13,7 +13,7 @@ const titleWidth = frameSize - titleX;
 
 // 图集保留 666.gif 的帧序，布布的耳朵、小腿和脚使用同帧的 670.gif 原画。
 const frames = new Image();
-frames.src = new URL('./assets/fishing-frames.png', import.meta.url).href;
+frames.src = new URL('./assets/fishing-frames.webp', import.meta.url).href;
 
 const head = new Path2D('M 13 60 C 3 50 5 32 25 32 L 40 34 C 68 14 109 15 131 22 C 142 9 164 16 163 42 C 183 57 185 88 184 108 C 196 139 173 165 129 168 C 96 171 43 181 23 150 C 7 135 7 83 13 60 Z');
 const fishingScale = 1.68;
