@@ -7,17 +7,18 @@ import {
   drawMorphEye, drawPhoneAndPaws, drawPhoneBrows, drawRightFoldedForearm, drawShockSparks, drawSleepMouth,
   drawSleepTorsoAndLeftArm, drawTeaEye, drawTeaMouth, drawTeaMugAndArms, drawZzz, type DeskIdlePose,
 } from './idleActions';
+import { clamp, mix, oval, smoothStep } from './drawUtils';
 
 export const scene = { width: 600, height: 500 };
 
-const ink = '#48241c';
-const colors = {
+export const ink = '#48241c';
+export const colors = {
   一二: { fur: '#fffefd', blush: '#ffc2bb' },
   布布: { fur: '#e4ad92', blush: '#feca8c' },
 };
 export type Character = keyof typeof colors;
-const outlineWidth = 3.6;
-const bearToScene = new DOMMatrix()
+export const outlineWidth = 3.6;
+export const bearToScene = new DOMMatrix()
   .translate(keyboardCenterX - 7, 318)
   .scale(2)
   .translate(-120, -150);
@@ -49,7 +50,7 @@ export interface HeadHitArea {
   transform: DOMMatrix;
 }
 
-interface HeadPaths {
+export interface HeadPaths {
   outline: Path2D;
   cheeks: Path2D;
   chin: Path2D;
@@ -74,19 +75,12 @@ interface PawPose {
   mouseReach: number;
 }
 
-const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-const mix = (from: number, to: number, weight: number) => from + (to - from) * weight;
 const mixPoint = (from: Point, to: Point, weight: number): Point => ({
   x: mix(from.x, to.x, weight), y: mix(from.y, to.y, weight),
 });
 const offset = (point: Point, direction: Point, length: number): Point => ({
   x: point.x + direction.x * length, y: point.y + direction.y * length,
 });
-
-function smoothStep(value: number): number {
-  const t = clamp(value, 0, 1);
-  return t * t * (3 - 2 * t);
-}
 
 function makeHeadPaths(segments: readonly number[][]): HeadPaths {
   const cheeks = `M ${segments[0].join(' ')} C ${segments.slice(1, -2).flat().join(' ')}`;
@@ -122,10 +116,10 @@ const bubuHeadSegments = [
   [155.5, 150.5, 138.75, 151.25, 122, 151.25],
   [105.25, 151.25, 88.5, 150.5, 78, 149],
 ];
-const sideHead = makeHeadPaths(sideHeadSegments);
-const bubuHead = makeHeadPaths(bubuHeadSegments);
+export const sideHead = makeHeadPaths(sideHeadSegments);
+export const bubuHead = makeHeadPaths(bubuHeadSegments);
 
-function bubuHeadWhileRubbing(amount: number): HeadPaths {
+export function bubuHeadWhileRubbing(amount: number): HeadPaths {
   if (amount === 0) return bubuHead;
   if (amount === 1) return sideHead;
   return makeHeadPaths(bubuHeadSegments.map((values, segment) =>
@@ -133,12 +127,12 @@ function bubuHeadWhileRubbing(amount: number): HeadPaths {
   ));
 }
 
-const collar = new Path2D(`
+export const collar = new Path2D(`
   M 74 145 Q 118 157 167 145 Q 154 154 126 156
   C 130 161 127 168 121 168 C 117 168 114 165 113 162
   C 111 168 105 170 102 165 Q 99 161 102 156 Q 83 153 74 145 Z
 `);
-const smile = new Path2D(`
+export const smile = new Path2D(`
   M 103 113 C 104 117 109 117 111 113 C 113 117 118 117 119 113
 `);
 const nearEarX = 173;
@@ -153,7 +147,7 @@ function makeEarClip(x: number, y: number): Path2D {
   return clip;
 }
 
-const bubuHeadStrokeClip = makeEarClip(nearEarX, 40);
+export const bubuHeadStrokeClip = makeEarClip(nearEarX, 40);
 
 function headWithEars(outline: Path2D, leftEar: number, rightEar: number): Path2D {
   const path = new Path2D(outline);
@@ -189,19 +183,6 @@ const rubEyes = new Path2D(`
 `);
 const rubMouth = new Path2D('M 94 106.8 C 96 104.7 98.5 104.7 100.6 106.7');
 const sweatDrop = new Path2D('M -2.5 -1.8 C -3.1 0.5 -1.8 3.3 0.3 3.3 C 2.5 3.3 3.2 0.8 1.8 -2.3');
-
-function oval(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  radiusX: number,
-  radiusY: number,
-  tilt = 0,
-): void {
-  ctx.beginPath();
-  ctx.ellipse(x, y, radiusX, radiusY, tilt, 0, Math.PI * 2);
-  ctx.fill();
-}
 
 function drawBubuEar(ctx: CanvasRenderingContext2D, x: number, tilt: number, y: number): void {
   ctx.fillStyle = ink;

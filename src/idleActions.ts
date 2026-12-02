@@ -1,4 +1,7 @@
 import type { Character } from './bearScene';
+import {
+  bell, clamp, clipAboveKeyboard, easeInCubic, easeInOutCubic, easeOutCubic, mix, oval, plateau, smoothStep,
+} from './drawUtils';
 
 export type DeskIdleKind = 'phone' | 'tea' | 'sleep';
 export type IdleKind = 'fishing' | DeskIdleKind;
@@ -115,54 +118,6 @@ const rightForearmStroke = new Path2D(`
   C 92.5 152.5 90.5 161.5 96.5 165.5
   C 103 170 122 170 144 170
 `);
-
-const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-const mix = (from: number, to: number, weight: number) => from + (to - from) * weight;
-
-function smoothStep(value: number): number {
-  const t = clamp(value, 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-function easeOutCubic(value: number): number {
-  return 1 - (1 - clamp(value, 0, 1)) ** 3;
-}
-
-function easeInCubic(value: number): number {
-  return clamp(value, 0, 1) ** 3;
-}
-
-function easeInOutCubic(value: number): number {
-  const t = clamp(value, 0, 1);
-  return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-}
-
-function bell(progress: number, start: number, peak: number, end: number): number {
-  if (progress <= start || progress >= end) return 0;
-  return progress < peak
-    ? smoothStep((progress - start) / (peak - start))
-    : 1 - smoothStep((progress - peak) / (end - peak));
-}
-
-function plateau(progress: number, inStart: number, inEnd: number, outStart: number, outEnd: number): number {
-  if (progress <= inStart || progress >= outEnd) return 0;
-  if (progress < inEnd) return smoothStep((progress - inStart) / (inEnd - inStart));
-  if (progress <= outStart) return 1;
-  return 1 - smoothStep((progress - outStart) / (outEnd - outStart));
-}
-
-function oval(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  radiusX: number,
-  radiusY: number,
-  tilt = 0,
-): void {
-  ctx.beginPath();
-  ctx.ellipse(x, y, radiusX, radiusY, tilt, 0, Math.PI * 2);
-  ctx.fill();
-}
 
 function phonePoseAt(elapsedMs: number, reducedMotion: boolean): PhonePose {
   if (reducedMotion) {
@@ -596,17 +551,6 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
   }
   const pose = sleepExitPoseAt(exitElapsedMs, from.pose);
   return pose ? { kind: 'sleep', pose } : null;
-}
-
-function clipAboveKeyboard(ctx: CanvasRenderingContext2D, extraY = 0): void {
-  const yAt = (x: number) => 350 + (x - 328) * 0.047 + extraY;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(600, 0);
-  ctx.lineTo(600, yAt(600));
-  ctx.lineTo(0, yAt(0));
-  ctx.closePath();
-  ctx.clip();
 }
 
 export function drawPhoneAndPaws(
