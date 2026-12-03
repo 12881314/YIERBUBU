@@ -121,16 +121,16 @@ pub struct Desktop {
     file: Mutex<SettingsFile>,
     base_size: LogicalSize<f64>,
     settings_window: Mutex<()>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     visible: AtomicBool,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     paused: AtomicBool,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     click_through: AtomicBool,
     #[cfg(any(windows, target_os = "macos"))]
     settings_focused: AtomicBool,
     #[cfg(windows)]
-    visibility_item: OnceLock<MenuItem<tauri::Wry>>,
+    tray_items: OnceLock<TrayItems>,
 }
 
 impl Desktop {
@@ -142,16 +142,11 @@ impl Desktop {
         )
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn input_enabled(&self) -> bool {
         self.visible.load(Ordering::Relaxed)
             && !self.paused.load(Ordering::Relaxed)
             && !self.settings_focused.load(Ordering::Relaxed)
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn input_enabled(&self) -> bool {
-        !self.settings_focused.load(Ordering::Relaxed)
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -196,6 +191,7 @@ pub fn set_macos_input(
     if window.label() != "settings" {
         return Err("请从桌宠设置调整键鼠同步".into());
     }
+    let app = window.app_handle();
     let paused = !enabled;
     {
         let mut file = desktop.file.lock().unwrap();
@@ -214,7 +210,7 @@ pub fn set_macos_input(
     if enabled {
         macos::request_permission();
     }
-    Ok(macos::sync(window.app_handle(), paused))
+    Ok(macos::sync(app, paused))
 }
 
 #[tauri::command]
@@ -349,16 +345,16 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         file: Mutex::new(file),
         base_size: LogicalSize::new(config.width, config.height),
         settings_window: Mutex::new(()),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         visible: AtomicBool::new(true),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         paused: AtomicBool::new(false),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         click_through: AtomicBool::new(false),
         #[cfg(any(windows, target_os = "macos"))]
         settings_focused: AtomicBool::new(false),
         #[cfg(windows)]
-        visibility_item: OnceLock::new(),
+        tray_items: OnceLock::new(),
     });
 
     let size = app.state::<Desktop>().size(initial.scale);
@@ -390,6 +386,22 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     setup_tray(app, &tray)?;
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let config = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == "pet-menu")
+            .expect("pet menu config");
+        let builder = WebviewWindowBuilder::from_config(app, config)?;
+        #[cfg(windows)]
+        let builder = builder.owner(&window)?;
+        builder.build()?;
+    }
+    #[cfg(target_os = "macos")]
+    crate::dock_menu::install(app.handle());
     window.show()?;
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
@@ -492,26 +504,29 @@ fn schedule_settings_save(app: &AppHandle, file: &mut SettingsFile) {
     }));
 }
 
+#[cfg(target_os = "macos")]
+pub fn pet_needs_recovery(app: &AppHandle) -> bool {
+    app.try_state::<Desktop>().is_some_and(|desktop| {
+        !desktop.visible.load(Ordering::Relaxed) || desktop.click_through.load(Ordering::Relaxed)
+    })
+}
+
 pub fn focus_existing(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    #[cfg(windows)]
-    {
-        if let Some(desktop) = app.try_state::<Desktop>() {
-            if let Some(item) = desktop.visibility_item.get() {
-                let _ = set_visible(&window, &desktop, item, true);
-            } else {
-                let _ = window.show();
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Some(desktop) = app.try_state::<Desktop>() {
+        #[cfg(target_os = "macos")]
+        if desktop.click_through.load(Ordering::Relaxed) {
+            if let Err(error) = run_menu_action(app, MenuAction::DisablePassThrough) {
+                eprintln!("恢复桌宠点击失败: {error}");
             }
-        } else {
-            let _ = window.show();
         }
+        let _ = set_visible(&window, &desktop, true);
     }
-    #[cfg(not(windows))]
-    {
-        let _ = window.show();
-    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
 }
@@ -528,100 +543,55 @@ pub fn flush_settings(app: &AppHandle) {
 }
 
 #[cfg(windows)]
+struct TrayItems {
+    visibility: MenuItem<tauri::Wry>,
+    pause: MenuItem<tauri::Wry>,
+    click_through: MenuItem<tauri::Wry>,
+}
+
+#[cfg(windows)]
 fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
-    let visibility = MenuItem::with_id(app, "visibility", "隐藏桌宠", true, None::<&str>)?;
-    let _ = app.state::<Desktop>().visibility_item.set(visibility.clone());
-    let pause = MenuItem::with_id(app, "pause-input", "暂停键鼠响应", true, None::<&str>)?;
-    let click_through =
-        MenuItem::with_id(app, "click-through", "开启鼠标穿透", true, None::<&str>)?;
+    let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
+    let items = TrayItems {
+        visibility: item("visibility", "隐藏桌宠")?,
+        pause: item("pause-input", "暂停键鼠响应")?,
+        click_through: item("click-through", "开启鼠标穿透")?,
+    };
     let menu = MenuBuilder::new(app)
-        .text("settings", "设置")
+        .text("settings", "设置…")
         .separator()
-        .items(&[&visibility, &pause, &click_through])
+        .items(&[&items.visibility, &items.pause, &items.click_through])
         .text("reset-position", "重置位置")
         .separator()
         .text("quit", "退出")
         .build()?;
     tray.set_menu(Some(menu))?;
-    tray.on_menu_event(move |app, event| {
-        if event.id() == "quit" {
-            static EXITING: AtomicBool = AtomicBool::new(false);
-            if EXITING.swap(true, Ordering::Relaxed) {
-                return;
-            }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.emit("pet-exit", ());
-            }
-            let handle = app.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(2850));
-                handle.exit(0);
-            });
-            return;
-        }
-        let Some(window) = app.get_webview_window("main") else {
-            return;
-        };
+    let _ = app.state::<Desktop>().tray_items.set(items);
+    tray.on_menu_event(|app, event| {
         let desktop = app.state::<Desktop>();
-        let result = match event.id().as_ref() {
-            "settings" => {
-                let app = app.clone();
-                async_runtime::spawn(async move {
-                    if let Err(error) = open_pet_settings(app).await {
-                        eprintln!("failed to open pet settings: {error}");
-                    }
-                });
-                Ok(())
+        let action = match event.id().as_ref() {
+            "settings" => MenuAction::Settings,
+            "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
+            "visibility" => MenuAction::Show,
+            "pause-input" if desktop.paused.load(Ordering::Relaxed) => MenuAction::Resume,
+            "pause-input" => MenuAction::Pause,
+            "click-through" if desktop.click_through.load(Ordering::Relaxed) => {
+                MenuAction::DisablePassThrough
             }
-            "visibility" => set_visible(
-                &window,
-                &desktop,
-                &visibility,
-                !desktop.visible.load(Ordering::Relaxed),
-            ),
-            "pause-input" => {
-                let paused = !desktop.paused.load(Ordering::Relaxed);
-                desktop.paused.store(paused, Ordering::Relaxed);
-                let _ = window.emit("pet-input-enabled", desktop.input_enabled());
-                pause.set_text(if paused {
-                    "恢复键鼠响应"
-                } else {
-                    "暂停键鼠响应"
-                })
-            }
-            "click-through" => {
-                let enabled = !desktop.click_through.load(Ordering::Relaxed);
-                window.set_ignore_cursor_events(enabled).and_then(|_| {
-                    desktop.click_through.store(enabled, Ordering::Relaxed);
-                    click_through.set_text(if enabled {
-                        "关闭鼠标穿透"
-                    } else {
-                        "开启鼠标穿透"
-                    })
-                })
-            }
-            "reset-position" => {
-                let scale = desktop.file.lock().unwrap().saved.preferences.scale;
-                reset_position(&window, desktop.size(scale))
-                    .and_then(|_| set_visible(&window, &desktop, &visibility, true))
-            }
-            _ => Ok(()),
+            "click-through" => MenuAction::EnablePassThrough,
+            "reset-position" => MenuAction::Reset,
+            "quit" => MenuAction::Quit,
+            _ => return,
         };
-        if let Err(error) = result {
+        if let Err(error) = run_menu_action(app, action) {
             eprintln!("failed to apply tray action: {error}");
         }
     });
     Ok(())
 }
 
-#[cfg(windows)]
-fn set_visible(
-    window: &WebviewWindow,
-    desktop: &Desktop,
-    item: &MenuItem<tauri::Wry>,
-    visible: bool,
-) -> tauri::Result<()> {
+#[cfg(any(windows, target_os = "macos"))]
+fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> tauri::Result<()> {
     if visible {
         window.show()?;
     } else {
@@ -629,9 +599,198 @@ fn set_visible(
     }
     desktop.visible.store(visible, Ordering::Relaxed);
     let _ = window.emit("pet-input-enabled", desktop.input_enabled());
-    item.set_text(if visible {
-        "隐藏桌宠"
+    #[cfg(windows)]
+    if let Some(items) = desktop.tray_items.get() {
+        items.visibility.set_text(if visible {
+            "隐藏桌宠"
+        } else {
+            "显示桌宠"
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MenuAction {
+    Settings,
+    Hide,
+    Show,
+    Pause,
+    Resume,
+    EnablePassThrough,
+    DisablePassThrough,
+    Reset,
+    Quit,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String> {
+    if matches!(action, MenuAction::Quit) {
+        static EXITING: AtomicBool = AtomicBool::new(false);
+        if !EXITING.swap(true, Ordering::Relaxed) {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.emit("pet-exit", ());
+            }
+            let handle = app.clone();
+            async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(2850)).await;
+                handle.exit(0);
+            });
+        }
+        return Ok(());
+    }
+    let window = app.get_webview_window("main").ok_or("找不到桌宠窗口")?;
+    let desktop = app.state::<Desktop>();
+    let apply = || -> tauri::Result<()> {
+        match action {
+            MenuAction::Settings => {
+                let app = app.clone();
+                async_runtime::spawn(async move {
+                    if let Err(error) = open_pet_settings(app).await {
+                        eprintln!("打开设置失败: {error}");
+                    }
+                });
+            }
+            MenuAction::Hide | MenuAction::Show => {
+                set_visible(&window, &desktop, matches!(action, MenuAction::Show))?;
+            }
+            MenuAction::Pause | MenuAction::Resume => {
+                let paused = matches!(action, MenuAction::Pause);
+                desktop.paused.store(paused, Ordering::Relaxed);
+                let _ = window.emit("pet-input-enabled", desktop.input_enabled());
+                #[cfg(windows)]
+                if let Some(items) = desktop.tray_items.get() {
+                    items.pause.set_text(if paused {
+                        "恢复键鼠响应"
+                    } else {
+                        "暂停键鼠响应"
+                    })?;
+                }
+            }
+            MenuAction::EnablePassThrough | MenuAction::DisablePassThrough => {
+                let enabled = matches!(action, MenuAction::EnablePassThrough);
+                window.set_ignore_cursor_events(enabled)?;
+                desktop.click_through.store(enabled, Ordering::Relaxed);
+                #[cfg(windows)]
+                if let Some(items) = desktop.tray_items.get() {
+                    items.click_through.set_text(if enabled {
+                        "关闭鼠标穿透"
+                    } else {
+                        "开启鼠标穿透"
+                    })?;
+                }
+            }
+            MenuAction::Reset => {
+                let scale = desktop.file.lock().unwrap().saved.preferences.scale;
+                reset_position(&window, desktop.size(scale))?;
+                set_visible(&window, &desktop, true)?;
+            }
+            MenuAction::Quit => unreachable!(),
+        }
+        Ok(())
+    };
+    apply().map_err(|e| e.to_string())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("请从桌宠打开菜单".into());
+    }
+    let menu = window
+        .get_webview_window("pet-menu")
+        .ok_or("找不到桌宠菜单")?;
+    let place = || -> tauri::Result<()> {
+        use tauri::LogicalPosition;
+        let scale = window.scale_factor()?;
+        let origin = window.inner_position()?.to_logical::<f64>(scale);
+        let anchor = LogicalPosition::new(origin.x + x, origin.y + y);
+
+        // Windows locates monitors in physical pixels; CoreGraphics uses screen points.
+        #[cfg(windows)]
+        let point = anchor.to_physical::<f64>(scale);
+        #[cfg(target_os = "macos")]
+        let point = anchor;
+
+        let mut left = point.x;
+        let mut top = point.y;
+        if let Some(monitor) = window
+            .monitor_from_point(left, top)?
+            .or(window.current_monitor()?)
+        {
+            let config = window
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "pet-menu")
+                .unwrap();
+            let area = monitor.work_area();
+            let dpi = monitor.scale_factor();
+            #[cfg(windows)]
+            let (start, span, size) = (
+                area.position.cast::<f64>(),
+                area.size.cast::<f64>(),
+                LogicalSize::new(config.width, config.height).to_physical::<f64>(dpi),
+            );
+            #[cfg(target_os = "macos")]
+            let (start, span, size) = (
+                area.position.to_logical::<f64>(dpi),
+                area.size.to_logical::<f64>(dpi),
+                LogicalSize::new(config.width, config.height),
+            );
+            left = fit_menu_axis(left, size.width, start.x, span.width);
+            top = fit_menu_axis(top, size.height, start.y, span.height);
+        }
+        #[cfg(windows)]
+        menu.set_position(PhysicalPosition::new(
+            left.round() as i32,
+            top.round() as i32,
+        ))?;
+        #[cfg(target_os = "macos")]
+        menu.set_position(LogicalPosition::new(left, top))?;
+        menu.show()?;
+        menu.set_focus()
+    };
+    place().map_err(|e| e.to_string())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn fit_menu_axis(anchor: f64, size: f64, start: f64, span: f64) -> f64 {
+    let end = start + span;
+    let origin = if anchor + size > end {
+        anchor - size
     } else {
-        "显示桌宠"
-    })
+        anchor
+    };
+    origin.clamp(start, (end - size).max(start))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[tauri::command]
+pub async fn open_pet_menu(app: AppHandle) -> Result<(), String> {
+    open_pet_settings(app).await
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+pub fn pet_menu_paused(desktop: State<'_, Desktop>) -> bool {
+    desktop.paused.load(Ordering::Relaxed)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Result<(), String> {
+    if window.label() != "pet-menu" {
+        return Err("请从桌宠菜单操作".into());
+    }
+    window.hide().map_err(|e| e.to_string())?;
+    if let Some(action) = action {
+        run_menu_action(window.app_handle(), action)?;
+    }
+    Ok(())
 }

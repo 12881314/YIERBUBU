@@ -3,6 +3,8 @@
 use tauri::Manager;
 
 mod desktop;
+#[cfg(target_os = "macos")]
+mod dock_menu;
 #[cfg(any(windows, target_os = "macos"))]
 mod pet_input;
 
@@ -24,10 +26,27 @@ fn main() {
             desktop::get_pet_settings,
             desktop::set_pet_preference,
             desktop::open_pet_settings,
+            desktop::open_pet_menu,
+            #[cfg(any(windows, target_os = "macos"))]
+            desktop::pet_menu_paused,
+            #[cfg(any(windows, target_os = "macos"))]
+            desktop::close_pet_menu,
             #[cfg(target_os = "macos")]
             desktop::set_macos_input,
         ])
         .on_window_event(|window, event| {
+            if window.label() == "pet-menu" {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    tauri::WindowEvent::Focused(false) => {
+                        let _ = window.hide();
+                    }
+                    _ => {}
+                }
+            }
             if window.label() == "main" {
                 match event {
                     tauri::WindowEvent::Moved(position) => {
@@ -53,6 +72,16 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to build YIERBUBU")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } = &event
+            {
+                if !has_visible_windows || desktop::pet_needs_recovery(app) {
+                    desktop::focus_existing(app);
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(target_os = "macos")]
                 pet_input::macos::stop();

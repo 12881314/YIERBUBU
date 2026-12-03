@@ -23,6 +23,22 @@
       "shadow": false,
       "alwaysOnTop": true
     }, {
+      "label": "pet-menu",
+      "url": "pet-menu.html",
+      "title": "桌宠快捷菜单",
+      "create": false,
+      "visible": false,
+      "focus": false,
+      "acceptFirstMouse": true,
+      "width": 180,
+      "height": 206,
+      "transparent": true,
+      "decorations": false,
+      "resizable": false,
+      "shadow": false,
+      "alwaysOnTop": true,
+      "skipTaskbar": true
+    }, {
       "label": "settings",
       "title": "一二和布布 · 设置",
       "url": "settings.html",

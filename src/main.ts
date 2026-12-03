@@ -199,12 +199,12 @@ async function startBearScene(
       console.error('读取桌宠设置失败', error);
     }
     canvas.tabIndex = 0;
-    canvas.title = '按住头部揉一揉，拖动身体或键盘移动桌宠，右键打开设置';
+    canvas.title = '按住头部揉一揉，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
     canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
-      void core.invoke('open_pet_settings').catch((error: unknown) => {
-        console.error('打开桌宠设置失败', error);
-        status.textContent = '打开桌宠设置失败';
+      void core.invoke('open_pet_menu', { x: event.clientX, y: event.clientY }).catch((error: unknown) => {
+        console.error('打开桌宠菜单失败', error);
+        status.textContent = '打开桌宠菜单失败';
       });
     });
   } else {
@@ -882,7 +882,7 @@ async function startBearScene(
   if (!petWindow) canvas.addEventListener('pointerleave', () => canvas.classList.remove('head-rub-hover'));
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || exitStartedAt !== null) return;
+    if (event.button !== 0 || (event.ctrlKey && navigator.platform.startsWith('Mac')) || exitStartedAt !== null) return;
     if (!inputEnabled) {
       if (event.isPrimary) void petWindow?.startDragging();
       return;

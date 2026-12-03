@@ -4965,6 +4965,7 @@ dependencies = [
 name = "yierbubu"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "libc",
  "objc2-core-foundation",
  "objc2-core-graphics",
