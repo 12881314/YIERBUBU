@@ -19,6 +19,11 @@ tauri = { version = "=2.12.7", features = ["tray-icon"] }
 tauri-runtime-wry = "=2.12.5"
 windows = { version = "0.62", features = ["Win32_Foundation"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFMachPort", "CFRunLoop", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEvent", "CGEventTypes"] }
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 

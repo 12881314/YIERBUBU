@@ -1,11 +1,27 @@
 import './settings.css';
-import { tauri, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
+import { tauri, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
 const status = document.querySelector<HTMLParagraphElement>('#settings-status')!;
 const scale = document.querySelector<HTMLInputElement>('#pet-scale')!;
 const scaleValue = document.querySelector<HTMLOutputElement>('#scale-value')!;
+const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
+const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
+const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
+const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: string }> = {
+  running: { action: '暂停', detail: '桌宠可在后台响应键鼠。' },
+  paused: { action: '恢复', detail: '全局键鼠同步已暂停。' },
+  needsPermission: {
+    action: '请求授权',
+    detail: '请在系统设置的「隐私与安全性 → 输入监控」中允许 YIERBUBU。若系统提示，请重新打开应用。',
+  },
+  unavailable: { action: '重试', detail: '暂时无法开启键鼠同步，请重试或重新打开应用。' },
+  unsupported: { detail: '全局键鼠同步需要 macOS 10.15 或更高版本。' },
+};
+let macosInputState: MacosInputStatus | undefined;
+let macosInputUpdating = false;
+let macosInputRefreshPending = false;
 let saving = Promise.resolve();
 let scalePending: number | undefined;
 let scaleQueued = false;
@@ -41,13 +57,61 @@ async function loadSettings(): Promise<void> {
     return;
   }
   try {
-    const { preferences, autostart } = await tauri.core.invoke<PetSettings>('get_pet_settings');
+    const { preferences, autostart, macosInput } = await tauri.core.invoke<PetSettings>('get_pet_settings');
     displayPreferences(preferences, autostart);
+    displayMacosInput(macosInput);
     fields.disabled = false;
   } catch (error) {
     showError('读取设置失败。', error);
   }
 }
+
+function displayMacosInput(state: MacosInputStatus | undefined): void {
+  macosInputState = state;
+  macosInput.hidden = state === undefined;
+  if (state === undefined) return;
+  const { action, detail } = macosInputLabels[state];
+  macosInputAction.hidden = action === undefined;
+  macosInputAction.textContent = action ?? '';
+  macosInputStatus.textContent = detail;
+}
+
+async function updateMacosInput(enabled?: boolean): Promise<void> {
+  if (!tauri || macosInputState === undefined) return;
+  const refreshing = enabled === undefined;
+  if (macosInputUpdating) {
+    if (refreshing) macosInputRefreshPending = true;
+    return;
+  }
+  macosInputUpdating = true;
+  macosInputAction.disabled = true;
+  try {
+    if (refreshing) {
+      const settings = await tauri.core.invoke<PetSettings>('get_pet_settings');
+      displayMacosInput(settings.macosInput);
+    } else {
+      displayMacosInput(await tauri.core.invoke<MacosInputStatus>('set_macos_input', { enabled }));
+      status.hidden = true;
+    }
+  } catch (error) {
+    showError(refreshing ? '读取键鼠同步状态失败。' : '更新键鼠同步状态失败。', error);
+  } finally {
+    macosInputUpdating = false;
+    macosInputAction.disabled = false;
+    if (macosInputRefreshPending) {
+      macosInputRefreshPending = false;
+      void updateMacosInput();
+    }
+  }
+}
+
+window.addEventListener('focus', () => {
+  void updateMacosInput();
+});
+
+macosInputAction.addEventListener('click', () => {
+  void updateMacosInput(macosInputState !== 'running');
+});
 
 function preferenceFor(input: HTMLInputElement): PreferenceChange | undefined {
   switch (input.name) {

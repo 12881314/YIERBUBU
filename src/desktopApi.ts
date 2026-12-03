@@ -22,7 +22,10 @@ export interface PetSettings {
   preferences: PetPreferences;
   inputEnabled: boolean;
   autostart: boolean;
+  macosInput?: MacosInputStatus;
 }
+
+export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
 
 declare global {
   interface Window {

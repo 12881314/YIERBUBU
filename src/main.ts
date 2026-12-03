@@ -966,6 +966,7 @@ async function startBearScene(
       selectCharacter(payload.character);
     });
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
+      if (payload.kind === 'reset') nativeMouse = false;
       if (!inputEnabled || document.hidden || exitStartedAt !== null) return;
       if (payload.kind !== 'reset') recordActivity();
       if (payload.kind === 'mouse') {

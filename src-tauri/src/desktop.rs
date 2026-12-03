@@ -1,10 +1,9 @@
 use std::{fs, io, path::PathBuf, sync::Mutex, time::Duration};
 
+#[cfg(any(windows, target_os = "macos"))]
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    OnceLock,
-};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -18,6 +17,9 @@ use tauri::{
     tray::TrayIcon,
 };
 use tauri_plugin_autostart::ManagerExt;
+
+#[cfg(target_os = "macos")]
+use crate::pet_input::macos::{self, InputStatus};
 
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 
@@ -69,6 +71,8 @@ struct Position {
 struct SavedSettings {
     preferences: Preferences,
     position: Option<Position>,
+    #[cfg(target_os = "macos")]
+    macos_input_paused: bool,
 }
 
 struct SettingsFile {
@@ -123,7 +127,7 @@ pub struct Desktop {
     paused: AtomicBool,
     #[cfg(windows)]
     click_through: AtomicBool,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     settings_focused: AtomicBool,
     #[cfg(windows)]
     visibility_item: OnceLock<MenuItem<tauri::Wry>>,
@@ -145,7 +149,12 @@ impl Desktop {
             && !self.settings_focused.load(Ordering::Relaxed)
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    pub fn input_enabled(&self) -> bool {
+        !self.settings_focused.load(Ordering::Relaxed)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn input_enabled(&self) -> bool {
         true
     }
@@ -157,15 +166,55 @@ pub struct PetSettings {
     preferences: Preferences,
     input_enabled: bool,
     autostart: bool,
+    #[cfg(target_os = "macos")]
+    macos_input: InputStatus,
 }
 
 #[tauri::command]
 pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSettings {
+    #[cfg(target_os = "macos")]
+    let macos_input = {
+        let paused = desktop.file.lock().unwrap().saved.macos_input_paused;
+        macos::sync(&app, paused)
+    };
     PetSettings {
         preferences: desktop.file.lock().unwrap().saved.preferences,
         input_enabled: desktop.input_enabled(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        #[cfg(target_os = "macos")]
+        macos_input,
     }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn set_macos_input(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+    enabled: bool,
+) -> Result<InputStatus, String> {
+    if window.label() != "settings" {
+        return Err("请从桌宠设置调整键鼠同步".into());
+    }
+    let paused = !enabled;
+    {
+        let mut file = desktop.file.lock().unwrap();
+        let previous = file.saved.macos_input_paused;
+        if previous != paused {
+            file.saved.macos_input_paused = paused;
+            if let Err(error) = file.save() {
+                file.saved.macos_input_paused = previous;
+                return Err(error.to_string());
+            }
+            if let Some(task) = file.pending_save.take() {
+                task.abort();
+            }
+        }
+    }
+    if enabled {
+        macos::request_permission();
+    }
+    Ok(macos::sync(window.app_handle(), paused))
 }
 
 #[tauri::command]
@@ -274,7 +323,7 @@ fn tray_owner(tray: &TrayIcon) -> tauri::Result<windows::Win32::Foundation::HWND
     Ok(windows::Win32::Foundation::HWND(owner as *mut _))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn set_settings_focus(app: &AppHandle, focused: bool) {
     let desktop = app.state::<Desktop>();
     if desktop.settings_focused.swap(focused, Ordering::Relaxed) != focused {
@@ -294,6 +343,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let file = SettingsFile::load(app.path().app_config_dir()?.join("desktop.json"));
     let initial = file.saved.preferences;
     let position = file.saved.position;
+    #[cfg(target_os = "macos")]
+    let macos_input_paused = file.saved.macos_input_paused;
     app.manage(Desktop {
         file: Mutex::new(file),
         base_size: LogicalSize::new(config.width, config.height),
@@ -304,7 +355,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         paused: AtomicBool::new(false),
         #[cfg(windows)]
         click_through: AtomicBool::new(false),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         settings_focused: AtomicBool::new(false),
         #[cfg(windows)]
         visibility_item: OnceLock::new(),
@@ -340,6 +391,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     setup_tray(app, &tray)?;
     window.show()?;
+    #[cfg(target_os = "macos")]
+    macos::sync(app.handle(), macos_input_paused);
     if let Ok(position) = window.outer_position() {
         remember_position(app.handle(), position);
     }

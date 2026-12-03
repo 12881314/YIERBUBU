@@ -3,7 +3,7 @@
 use tauri::Manager;
 
 mod desktop;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod pet_input;
 
 fn main() {
@@ -24,6 +24,8 @@ fn main() {
             desktop::get_pet_settings,
             desktop::set_pet_preference,
             desktop::open_pet_settings,
+            #[cfg(target_os = "macos")]
+            desktop::set_macos_input,
         ])
         .on_window_event(|window, event| {
             if window.label() == "main" {
@@ -35,7 +37,7 @@ fn main() {
                     _ => {}
                 }
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             if window.label() == "settings" {
                 match event {
                     tauri::WindowEvent::Focused(focused) => {
@@ -52,6 +54,8 @@ fn main() {
         .expect("failed to build YIERBUBU")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(target_os = "macos")]
+                pet_input::macos::stop();
                 desktop::flush_settings(app);
             }
         });
