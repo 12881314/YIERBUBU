@@ -1,7 +1,10 @@
 use std::{fs, io, path::PathBuf, sync::Mutex, time::Duration};
 
 #[cfg(windows)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    OnceLock,
+};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -14,6 +17,7 @@ use tauri::{
     menu::{MenuBuilder, MenuItem},
     tray::TrayIcon,
 };
+use tauri_plugin_autostart::ManagerExt;
 
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 
@@ -51,6 +55,7 @@ pub enum PreferenceChange {
     Scale(u16),
     AlwaysOnTop(bool),
     KeyProjection(bool),
+    Autostart(bool),
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -120,6 +125,8 @@ pub struct Desktop {
     click_through: AtomicBool,
     #[cfg(windows)]
     settings_focused: AtomicBool,
+    #[cfg(windows)]
+    visibility_item: OnceLock<MenuItem<tauri::Wry>>,
 }
 
 impl Desktop {
@@ -149,13 +156,15 @@ impl Desktop {
 pub struct PetSettings {
     preferences: Preferences,
     input_enabled: bool,
+    autostart: bool,
 }
 
 #[tauri::command]
-pub fn get_pet_settings(desktop: State<'_, Desktop>) -> PetSettings {
+pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSettings {
     PetSettings {
         preferences: desktop.file.lock().unwrap().saved.preferences,
         input_enabled: desktop.input_enabled(),
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
     }
 }
 
@@ -181,6 +190,15 @@ pub fn set_pet_preference(
                 .set_always_on_top(value)
                 .map_err(|error| error.to_string())?;
         }
+        PreferenceChange::Autostart(enabled) => {
+            let manager = app.autolaunch();
+            let result = if enabled {
+                manager.enable()
+            } else {
+                manager.disable()
+            };
+            return result.map_err(|error| error.to_string());
+        }
         _ => {}
     }
     let mut file = desktop.file.lock().unwrap();
@@ -193,6 +211,7 @@ pub fn set_pet_preference(
         }
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
+        PreferenceChange::Autostart(_) => unreachable!(),
     }
     if let Some(task) = file.pending_save.take() {
         task.abort();
@@ -287,6 +306,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         click_through: AtomicBool::new(false),
         #[cfg(windows)]
         settings_focused: AtomicBool::new(false),
+        #[cfg(windows)]
+        visibility_item: OnceLock::new(),
     });
 
     let size = app.state::<Desktop>().size(initial.scale);
@@ -418,6 +439,30 @@ fn schedule_settings_save(app: &AppHandle, file: &mut SettingsFile) {
     }));
 }
 
+pub fn focus_existing(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        if let Some(desktop) = app.try_state::<Desktop>() {
+            if let Some(item) = desktop.visibility_item.get() {
+                let _ = set_visible(&window, &desktop, item, true);
+            } else {
+                let _ = window.show();
+            }
+        } else {
+            let _ = window.show();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.show();
+    }
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
 pub fn flush_settings(app: &AppHandle) {
     if let Some(desktop) = app.try_state::<Desktop>() {
         let mut file = desktop.file.lock().unwrap();
@@ -432,6 +477,7 @@ pub fn flush_settings(app: &AppHandle) {
 #[cfg(windows)]
 fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
     let visibility = MenuItem::with_id(app, "visibility", "隐藏桌宠", true, None::<&str>)?;
+    let _ = app.state::<Desktop>().visibility_item.set(visibility.clone());
     let pause = MenuItem::with_id(app, "pause-input", "暂停键鼠响应", true, None::<&str>)?;
     let click_through =
         MenuItem::with_id(app, "click-through", "开启鼠标穿透", true, None::<&str>)?;

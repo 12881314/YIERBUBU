@@ -7,7 +7,14 @@ mod desktop;
 mod pet_input;
 
 fn main() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            desktop::focus_existing(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ));
     #[cfg(windows)]
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Never);
 

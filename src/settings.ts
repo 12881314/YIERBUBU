@@ -16,10 +16,14 @@ function displayScale(value: string): void {
   scale.setAttribute('aria-valuetext', label);
 }
 
-function displayPreferences(preferences: PetPreferences): void {
+function displayPreferences(preferences: PetPreferences, autostart: boolean): void {
   scale.value = String(preferences.scale);
   displayScale(scale.value);
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
+    if (input.name === 'autostart') {
+      input.checked = autostart;
+      continue;
+    }
     const value = preferences[input.name as keyof PetPreferences];
     input.checked = input.type === 'radio' ? input.value === String(value) : value === true;
   }
@@ -37,8 +41,8 @@ async function loadSettings(): Promise<void> {
     return;
   }
   try {
-    const { preferences } = await tauri.core.invoke<PetSettings>('get_pet_settings');
-    displayPreferences(preferences);
+    const { preferences, autostart } = await tauri.core.invoke<PetSettings>('get_pet_settings');
+    displayPreferences(preferences, autostart);
     fields.disabled = false;
   } catch (error) {
     showError('读取设置失败。', error);
@@ -53,6 +57,8 @@ function preferenceFor(input: HTMLInputElement): PreferenceChange | undefined {
       return { kind: 'alwaysOnTop', value: input.checked };
     case 'keyProjection':
       return { kind: 'keyProjection', value: input.checked };
+    case 'autostart':
+      return { kind: 'autostart', value: input.checked };
   }
 }
 

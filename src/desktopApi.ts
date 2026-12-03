@@ -12,13 +12,16 @@ export interface PetPreferences {
   keyProjection: boolean;
 }
 
-export type PreferenceChange = {
-  [Name in keyof PetPreferences]: { kind: Name; value: PetPreferences[Name] };
-}[keyof PetPreferences];
+export type PreferenceChange =
+  | {
+      [Name in keyof PetPreferences]: { kind: Name; value: PetPreferences[Name] };
+    }[keyof PetPreferences]
+  | { kind: 'autostart'; value: boolean };
 
 export interface PetSettings {
   preferences: PetPreferences;
   inputEnabled: boolean;
+  autostart: boolean;
 }
 
 declare global {
