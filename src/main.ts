@@ -183,6 +183,7 @@ async function startBearScene(
   characters: HTMLFieldSetElement,
 ): Promise<void> {
   const header = characters.closest('header')!;
+  const stage = canvas.closest<HTMLDivElement>('.scene-stage')!;
   const projectionControl = document.querySelector<HTMLInputElement>('#pet-key-projection')!;
   const projectionLayer = document.querySelector<HTMLDivElement>('#key-projections')!;
   let inputEnabled = true;
@@ -191,6 +192,12 @@ async function startBearScene(
   const mouse = { ...mouseHome };
   const workstation = { pressDepths: depths, mouse, devicesFacePet: false };
   let character = syncCharacter();
+
+  function setSceneOpacity(percentage: number): void {
+    const opacity = String(percentage / 100);
+    if (stage.style.opacity !== opacity) stage.style.opacity = opacity;
+  }
+
   if (tauri) {
     const { core } = tauri;
     try {
@@ -199,6 +206,7 @@ async function startBearScene(
       character = settings.preferences.character;
       projectionEnabled = settings.preferences.keyProjection;
       workstation.devicesFacePet = settings.preferences.devicesFacePet;
+      setSceneOpacity(settings.preferences.opacity);
     } catch (error) {
       console.error('读取桌宠设置失败', error);
     }
@@ -966,6 +974,7 @@ async function startBearScene(
       updateIdleScene();
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
+      setSceneOpacity(payload.opacity);
       if (workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
         finishKeyTap(false);

@@ -60,34 +60,34 @@ h2 {
   padding: 4px 0;
 }
 
-.scale-row {
+.range-row {
   display: grid;
   gap: 6px;
   padding: 10px 0;
   border-top: 1px solid #f0e4dd;
 }
 
-.scale-heading,
-.scale-limits {
+.range-heading,
+.range-limits {
   display: flex;
   justify-content: space-between;
   align-items: center;
 }
 
-#scale-value {
+.range-heading output {
   color: #70493d;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
 }
 
-#pet-scale {
+.range-row input[type="range"] {
   width: 100%;
   min-height: 24px;
   margin: 0;
   accent-color: #70493d;
 }
 
-.scale-limits {
+.range-limits {
   color: #725347;
   font-size: 12px;
 }

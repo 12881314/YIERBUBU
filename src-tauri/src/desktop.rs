@@ -22,6 +22,7 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::pet_input::macos::{self, InputStatus};
 
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
+const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum Character {
@@ -35,6 +36,7 @@ pub enum Character {
 struct Preferences {
     character: Character,
     scale: u16,
+    opacity: u16,
     always_on_top: bool,
     key_projection: bool,
     devices_face_pet: bool,
@@ -45,6 +47,7 @@ impl Default for Preferences {
         Self {
             character: Character::一二,
             scale: 100,
+            opacity: 100,
             always_on_top: true,
             key_projection: false,
             devices_face_pet: false,
@@ -57,6 +60,7 @@ impl Default for Preferences {
 pub enum PreferenceChange {
     Character(Character),
     Scale(u16),
+    Opacity(u16),
     AlwaysOnTop(bool),
     KeyProjection(bool),
     DevicesFacePet(bool),
@@ -100,6 +104,9 @@ impl SettingsFile {
         };
         if !SCALE_RANGE.contains(&saved.preferences.scale) {
             saved.preferences.scale = 100;
+        }
+        if !OPACITY_RANGE.contains(&saved.preferences.opacity) {
+            saved.preferences.opacity = 100;
         }
         Self {
             path,
@@ -252,25 +259,36 @@ pub fn set_pet_preference(
     let mut file = desktop.file.lock().unwrap();
     match change {
         PreferenceChange::Character(value) => file.saved.preferences.character = value,
-        PreferenceChange::Scale(value) => {
-            file.saved.preferences.scale = value;
-            schedule_settings_save(&app, &mut file);
-            return Ok(());
+        PreferenceChange::Scale(value) => file.saved.preferences.scale = value,
+        PreferenceChange::Opacity(value) => {
+            if !OPACITY_RANGE.contains(&value) {
+                return Err("透明度需在 10% 到 100% 之间".into());
+            }
+            if file.saved.preferences.opacity == value {
+                return Ok(());
+            }
+            file.saved.preferences.opacity = value;
         }
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::Autostart(_) => unreachable!(),
     }
-    if let Some(task) = file.pending_save.take() {
-        task.abort();
-    }
     let preferences = file.saved.preferences;
-    let saved = file.save();
+    let saved = if matches!(change, PreferenceChange::Scale(_) | PreferenceChange::Opacity(_)) {
+        schedule_settings_save(&app, &mut file);
+        Ok(())
+    } else {
+        if let Some(task) = file.pending_save.take() {
+            task.abort();
+        }
+        file.save()
+    };
     drop(file);
     if matches!(
         change,
         PreferenceChange::Character(_)
+            | PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::DevicesFacePet(_)
     ) {

@@ -4,8 +4,11 @@ import { tauri, type MacosInputStatus, type PetPreferences, type PetSettings, ty
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
 const status = document.querySelector<HTMLParagraphElement>('#settings-status')!;
-const scale = document.querySelector<HTMLInputElement>('#pet-scale')!;
-const scaleValue = document.querySelector<HTMLOutputElement>('#scale-value')!;
+const ranges = (['scale', 'opacity'] as const).map((kind) => ({
+  kind,
+  input: document.querySelector<HTMLInputElement>(`#pet-${kind}`)!,
+  output: document.querySelector<HTMLOutputElement>(`#${kind}-value`)!,
+}));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
@@ -24,18 +27,18 @@ let macosInputState: MacosInputStatus | undefined;
 let macosInputUpdating = false;
 let macosInputRefreshPending = false;
 let saving = Promise.resolve();
-let scalePending: number | undefined;
-let scaleQueued = false;
 
-function displayScale(value: string): void {
-  const label = `${value}%`;
-  scaleValue.value = label;
-  scale.setAttribute('aria-valuetext', label);
+function displayPercentage(input: HTMLInputElement, output: HTMLOutputElement): void {
+  const label = `${input.value}%`;
+  output.value = label;
+  input.setAttribute('aria-valuetext', label);
 }
 
 function displayPreferences(preferences: PetPreferences, autostart: boolean): void {
-  scale.value = String(preferences.scale);
-  displayScale(scale.value);
+  for (const { kind, input, output } of ranges) {
+    input.value = String(preferences[kind]);
+    displayPercentage(input, output);
+  }
   deviceDirection.value = String(preferences.devicesFacePet);
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
     if (input.name === 'autostart') {
@@ -139,21 +142,25 @@ async function savePreference(change: PreferenceChange): Promise<void> {
   }
 }
 
-scale.addEventListener('input', () => {
-  displayScale(scale.value);
-  scalePending = scale.valueAsNumber;
-  if (scaleQueued) return;
-  scaleQueued = true;
-  saving = saving.then(async () => {
-    // 滑块拖得比窗口缩放快时，跳过中间值，保留最后一次选择。
-    while (scalePending !== undefined) {
-      const value = scalePending;
-      scalePending = undefined;
-      await savePreference({ kind: 'scale', value });
-    }
-    scaleQueued = false;
+for (const { kind, input, output } of ranges) {
+  let pending: number | undefined;
+  let queued = false;
+  input.addEventListener('input', () => {
+    displayPercentage(input, output);
+    pending = input.valueAsNumber;
+    if (queued) return;
+    queued = true;
+    saving = saving.then(async () => {
+      // 拖动快于设置更新时，跳过中间值，保留最后一次选择。
+      while (pending !== undefined) {
+        const value = pending;
+        pending = undefined;
+        await savePreference({ kind, value });
+      }
+      queued = false;
+    });
   });
-});
+}
 
 form.addEventListener('submit', (event) => event.preventDefault());
 form.addEventListener('change', (event) => {

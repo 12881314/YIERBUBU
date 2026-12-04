@@ -8,6 +8,7 @@ interface PetWindow {
 export interface PetPreferences {
   character: Character;
   scale: number;
+  opacity: number;
   alwaysOnTop: boolean;
   keyProjection: boolean;
   devicesFacePet: boolean;
