@@ -374,6 +374,23 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         (builder.owner_raw(tray_owner(&tray)?), tray)
     };
     let window = builder.build()?;
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+        };
+        let color = DWMWA_COLOR_NONE;
+        // Windows 11 can draw a DWM border even on an undecorated pet window.
+        // Older versions ignore this attribute.
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                std::ptr::from_ref(&color).cast(),
+                std::mem::size_of_val(&color) as u32,
+            )
+        };
+    }
     if let Some(position) = position {
         let result = if position_is_reachable(&window, position, size) {
             window.set_position(PhysicalPosition::new(position.x, position.y))

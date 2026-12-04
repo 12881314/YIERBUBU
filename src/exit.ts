@@ -29,6 +29,12 @@ const drawHeight = 210 * gifScale;
 const spriteX = 96;
 const spriteY = 2;
 
+const spriteFrame = document.createElement('canvas');
+spriteFrame.width = tileWidth;
+spriteFrame.height = tileHeight;
+const spriteContext = spriteFrame.getContext('2d');
+let cachedSlot = -1;
+
 const noRub = { x: 0, y: 0, amount: 0 };
 
 // 矢量「下班」手写笔触（在原始 240×240 GIF 坐标系中定位，避免低清位图白边与闪烁）。
@@ -81,22 +87,25 @@ function drawSpriteFrame(
   frameIndex: number,
   rawFrame: number,
 ): void {
-  if (!exitFramesReady() || frameIndex > lastBearFrame) return;
+  if (!exitFramesReady() || frameIndex > lastBearFrame || !spriteContext) return;
   const localIndex = clamp(frameIndex - startFrame, 0, slotsPerCharacter - 1);
   const slot = localIndex + (character === '布布' ? slotsPerCharacter : 0);
-  const col = slot % cols;
-  const row = Math.floor(slot / cols);
+  if (slot !== cachedSlot) {
+    const col = slot % cols;
+    const row = Math.floor(slot / cols);
+    // 先按原尺寸复制单帧，避免缩放时采到相邻格的像素。
+    spriteContext.clearRect(0, 0, tileWidth, tileHeight);
+    spriteContext.drawImage(frames, col * tileWidth, row * tileHeight, tileWidth, tileHeight,
+      0, 0, tileWidth, tileHeight);
+    cachedSlot = slot;
+  }
   // 退场后段（#14–#17）顺滑补齐右侧 10px，确保角色完全滑出画布右缘而非在 x=590 处截断。
   const exitSlideX = 10 * smoothStep((rawFrame - 14) / 3);
 
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(
-    frames,
-    col * tileWidth, row * tileHeight, tileWidth, tileHeight,
-    spriteX + exitSlideX, spriteY, drawWidth, drawHeight,
-  );
+  ctx.drawImage(spriteFrame, spriteX + exitSlideX, spriteY, drawWidth, drawHeight);
   ctx.restore();
 }
 
