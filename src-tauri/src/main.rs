@@ -18,7 +18,7 @@ fn main() {
             None,
         ));
     #[cfg(windows)]
-    let builder = builder.device_event_filter(tauri::DeviceEventFilter::Never);
+    let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
     builder
         .setup(desktop::setup)
@@ -83,6 +83,10 @@ fn main() {
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(windows)]
+                if let Some(input) = app.try_state::<pet_input::PetInput>() {
+                    input.stop();
+                }
                 #[cfg(target_os = "macos")]
                 pet_input::macos::stop();
                 desktop::flush_settings(app);

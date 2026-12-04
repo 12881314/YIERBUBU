@@ -4971,11 +4971,11 @@ dependencies = [
  "objc2-core-graphics",
  "serde",
  "serde_json",
+ "tao",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
  "tauri-plugin-single-instance",
- "tauri-runtime-wry",
  "tokio",
  "windows",
 ]

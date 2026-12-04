@@ -9,10 +9,22 @@ mod windows;
 pub use self::windows::PetInput;
 
 #[derive(Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[serde(tag = "kind", rename_all = "camelCase")]
 enum PetAction {
-    Key { code: String, down: bool },
-    Mouse { dx: f64, dy: f64 },
+    #[cfg(target_os = "macos")]
+    Key {
+        code: String,
+        down: bool,
+    },
+    #[cfg(windows)]
+    BackgroundKey {
+        code: String,
+        down: bool,
+    },
+    Mouse {
+        dx: f64,
+        dy: f64,
+    },
     Activity,
     Reset,
 }

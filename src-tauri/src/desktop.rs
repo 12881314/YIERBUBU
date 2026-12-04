@@ -368,8 +368,6 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     config.height = size.height;
     config.always_on_top = initial.always_on_top;
     config.visible = false;
-    #[cfg(windows)]
-    app.wry_plugin(crate::pet_input::PetInput::new(app.handle().clone()));
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
     #[cfg(windows)]
     let (builder, tray) = {
@@ -426,6 +424,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     crate::dock_menu::install(app.handle());
     window.show()?;
+    #[cfg(windows)]
+    match crate::pet_input::PetInput::start(app.handle().clone()) {
+        Ok(input) => {
+            app.manage(input);
+        }
+        Err(error) => eprintln!("failed to start Windows background input: {error}"),
+    }
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
     if let Ok(position) = window.outer_position() {

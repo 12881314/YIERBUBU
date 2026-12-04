@@ -32,7 +32,7 @@ const fishingCycleStartMs = fishingEnterMs * fishingHandoff;
 const fishingEntryOffsetMs = 62;
 
 type PetAction =
-  | { kind: 'key'; code: string; down: boolean }
+  | { kind: 'key' | 'backgroundKey'; code: string; down: boolean }
   | { kind: 'mouse'; dx: number; dy: number }
   | { kind: 'activity' }
   | { kind: 'reset' };
@@ -987,13 +987,15 @@ async function startBearScene(
         moveMouse(payload.dx, payload.dy);
       } else if (payload.kind === 'reset') {
         resetInput();
-      } else if (payload.kind === 'key' && !document.hasFocus()) {
-        // 桌宠聚焦时由页面处理键盘，避免同一事件重复触发。
-        const key = keyForCode(payload.code);
-        if (!key) return;
+      } else if (payload.kind === 'key' || payload.kind === 'backgroundKey') {
         const source = `background:${payload.code}`;
-        if (payload.down) hold(source, key, true);
-        else release(source);
+        if (!payload.down) {
+          // 松开前可能已经把焦点切回桌宠。
+          release(source);
+        } else if (payload.kind === 'backgroundKey' || !document.hasFocus()) {
+          const key = keyForCode(payload.code);
+          if (key) hold(source, key, true);
+        }
       }
     });
     void petWindow.listen('pet-exit', () => {
