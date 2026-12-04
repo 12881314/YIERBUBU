@@ -164,6 +164,11 @@ h1 {
   touch-action: none;
 }
 
+/* The focused canvas fills the transparent window. */
+.desktop-pet #bear-scene:focus-visible {
+  outline: none;
+}
+
 .desktop-pet .bear-hint,
 .desktop-pet .scene-header {
   display: none;
