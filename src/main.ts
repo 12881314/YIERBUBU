@@ -1,5 +1,5 @@
 import './style.css';
-import { keyAtPoint, keyForCode, keyPoint, type Facing, type KeyPlacement } from './keyboard';
+import { keyAtPoint, keyForCode, keyPoint, keyPosition, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
 import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs, fishingFramesReady } from './fishing';
@@ -128,12 +128,12 @@ function pressDepthAt(progress: number): number {
   return Math.max(0, (progress - contactProgress) / (1 - contactProgress));
 }
 
-function keyTarget(motion: KeyMotion | null): HandTarget | null {
+function keyTarget(motion: KeyMotion | null, devicesFacePet: boolean): HandTarget | null {
   if (!motion) return null;
   const depth = pressDepthAt(motion.progress);
   return {
     id: motion.key,
-    pose: { aim: keyPoint(motion.key, depth), swing: Math.min(1, motion.progress / contactProgress), pressDepth: depth },
+    pose: { aim: keyPoint(motion.key, depth, devicesFacePet), swing: Math.min(1, motion.progress / contactProgress), pressDepth: depth },
   };
 }
 
@@ -187,6 +187,9 @@ async function startBearScene(
   const projectionLayer = document.querySelector<HTMLDivElement>('#key-projections')!;
   let inputEnabled = true;
   let projectionEnabled = projectionControl.checked;
+  const depths = new Map<KeyPlacement, number>();
+  const mouse = { ...mouseHome };
+  const workstation = { pressDepths: depths, mouse, devicesFacePet: false };
   let character = syncCharacter();
   if (tauri) {
     const { core } = tauri;
@@ -195,6 +198,7 @@ async function startBearScene(
       inputEnabled = settings.inputEnabled;
       character = settings.preferences.character;
       projectionEnabled = settings.preferences.keyProjection;
+      workstation.devicesFacePet = settings.preferences.devicesFacePet;
     } catch (error) {
       console.error('读取桌宠设置失败', error);
     }
@@ -214,13 +218,12 @@ async function startBearScene(
 
   let selectedCharacter = character;
   let characterSwitch: { to: Character; startedAt: number } | null = null;
-  let facing: Facing = 'left';
+  let gazeKey: KeyPlacement | undefined;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let entranceStartedAt: number | null = reducedMotion.matches || document.hidden ? null : performance.now();
   let exitStartedAt: number | null = null;
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
-  const depths = new Map<KeyPlacement, number>();
   const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
   const right: HandMotion = { ...left };
   const headRub: HeadRubMotion = { x: 0, y: 0, amount: 0 };
@@ -230,7 +233,6 @@ async function startBearScene(
   let pointer: MousePosition | null = null;
   let nativeMouse = false;
   let mouseIdleTimer: number | undefined;
-  const mouse = { ...mouseHome };
   let frameId: number | null = null;
   let previousTime = 0;
   let typingStartedAt = -Infinity;
@@ -407,7 +409,7 @@ async function startBearScene(
       const elapsed = Math.min(now - exitStartedAt, exitMs);
       headHitArea = null;
       fishingFrameVisible = false;
-      drawExit(ctx, elapsed, character, depths, mouse);
+      drawExit(ctx, elapsed, character, workstation);
       return;
     }
     if (entranceStartedAt !== null) {
@@ -415,7 +417,7 @@ async function startBearScene(
       if (elapsed < entranceMs) {
         headHitArea = null;
         fishingFrameVisible = false;
-        drawEntrance(ctx, elapsed, character, depths, mouse);
+        drawEntrance(ctx, elapsed, character, workstation);
         return;
       }
       endEntrance(now);
@@ -435,15 +437,16 @@ async function startBearScene(
     }
     const amount = fishing && fishingFramesReady() && (reducedMotion.matches || seatedReferenceReady()) ? fishing.amount : 0;
     updateCharacterSwitch(now, amount === 0 && !deskIdle);
+    const facing = gazeKey ? keyPosition(gazeKey, workstation.devicesFacePet).facing : 'left';
     if (characterSwitch) {
       headHitArea = null;
       fishingFrameVisible = false;
-      drawCharacterSwitch(ctx, now - characterSwitch.startedAt, character, characterSwitch.to, facing, depths, mouse);
+      drawCharacterSwitch(ctx, now - characterSwitch.startedAt, character, characterSwitch.to, facing, workstation);
       return;
     }
     fishingFrameVisible = amount >= fishingHandoff;
     if (!fishing || amount === 0) {
-      headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing, headRub, sweatMotion,
+      headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
         undefined, 1, deskIdle);
       return;
     }
@@ -465,7 +468,7 @@ async function startBearScene(
       }
       return;
     }
-    headHitArea = drawBearScene(ctx, left.pose, right.pose, depths, mouse, character, facing,
+    headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing,
       headRub, sweatMotion, fishingChairMotion(amount));
   }
 
@@ -598,7 +601,7 @@ async function startBearScene(
     let target: KeyMotion | null = null;
     // 右爪在画面左侧。交给鼠标后，按键剩余的回弹不再抢回这只爪。
     for (const motion of motions.values()) {
-      if (motion.key.hand !== 'left') continue;
+      if (keyPosition(motion.key, workstation.devicesFacePet).hand !== 'left') continue;
       const finishingRelease = !mouseActive && left.target === motion.key;
       if (motion.holds > 0 || motion.completingTap || motion.progress > keyReleaseForMouse || finishingRelease) {
         target = motion;
@@ -608,21 +611,21 @@ async function startBearScene(
   }
 
   function updateScene(seconds: number, immediate = false): boolean {
+    const { devicesFacePet } = workstation;
     const mouseActive = mouseIdleTimer !== undefined;
-    let leftTarget = keyTarget(keyForMousePaw(mouseActive));
+    let leftTarget = keyTarget(keyForMousePaw(mouseActive), devicesFacePet);
     let rightTarget: KeyMotion | null = null;
-    let gazeKey: KeyPlacement | undefined;
+    let activeKey: KeyPlacement | undefined;
     depths.clear();
     for (const [key, motion] of motions) {
       // 顺序按最近一次按下更新。每只爪优先照顾自己这侧最后按的键。
-      if (key.hand === 'right') rightTarget = motion;
-      if (motion.holds > 0 || motion.completingTap) gazeKey = key;
+      if (keyPosition(key, devicesFacePet).hand === 'right') rightTarget = motion;
+      if (motion.holds > 0 || motion.completingTap) activeKey = key;
       const depth = pressDepthAt(motion.progress);
       if (depth > 0) depths.set(key, depth);
     }
     // 松键回弹时保持原朝向，避免在连续敲键之间闪回左侧。
-    if (gazeKey) facing = gazeKey.facing;
-    else if (motions.size === 0) facing = 'left';
+    if (activeKey || motions.size === 0) gazeKey = activeKey;
 
     let mouseMoving = false;
     if (!leftTarget && (mouseActive || left.target === 'mouse')) {
@@ -634,7 +637,7 @@ async function startBearScene(
       }
     }
     const leftMoving = updateHand(left, leftTarget, seconds);
-    const rightMoving = updateHand(right, keyTarget(rightTarget), seconds);
+    const rightMoving = updateHand(right, keyTarget(rightTarget, devicesFacePet), seconds);
     const rubX = headRubGesture?.offset.x ?? 0;
     const rubY = headRubGesture?.offset.y ?? 0;
     const rubAmount = headRubGesture ? 1 : 0;
@@ -734,7 +737,7 @@ async function startBearScene(
     motions.delete(key);
     motions.set(key, motion);
     if (projectionEnabled && !fishingFrameVisible && !characterSwitch && entranceStartedAt === null) {
-      showKeyProjection(projectionLayer, key, character);
+      showKeyProjection(projectionLayer, key, character, workstation.devicesFacePet);
     }
     updateInput(motion);
   }
@@ -888,7 +891,8 @@ async function startBearScene(
       return;
     }
     const point = scenePoint(event);
-    const key = fishingFrameVisible || characterSwitch || entranceStartedAt !== null ? undefined : keyAtPoint(point.x, point.y);
+    const key = fishingFrameVisible || characterSwitch || entranceStartedAt !== null
+      ? undefined : keyAtPoint(point.x, point.y, workstation.devicesFacePet);
     if (!key) {
       if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
         canvas.setPointerCapture(event.pointerId);
@@ -962,6 +966,15 @@ async function startBearScene(
       updateIdleScene();
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
+      if (workstation.devicesFacePet !== payload.devicesFacePet) {
+        workstation.devicesFacePet = payload.devicesFacePet;
+        finishKeyTap(false);
+        projectionLayer.replaceChildren();
+        if (left.target === 'mouse') left.from = null;
+        else updateHand(left, null, 0);
+        updateHand(right, null, 0);
+        scheduleMotion();
+      }
       setProjectionEnabled(payload.keyProjection);
       selectCharacter(payload.character);
     });

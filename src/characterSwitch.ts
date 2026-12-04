@@ -1,7 +1,6 @@
-import { drawBearScene, drawSceneChair, type Character } from './bearScene';
+import { drawBearScene, drawSceneChair, type Character, type Workstation } from './bearScene';
 import { easeInOut, fishingChairMotion, fishingEnterMs } from './fishingChairMotion';
-import type { Facing, KeyPlacement } from './keyboard';
-import type { MousePosition } from './mouse';
+import type { Facing } from './keyboard';
 
 export const characterSwitchMs = 4_720;
 const retreatDuration = 640;
@@ -138,17 +137,17 @@ function drawParkedChair(ctx: CanvasRenderingContext2D, character: Character, dx
 }
 
 function drawSeated(ctx: CanvasRenderingContext2D, character: Character, facing: Facing, retreatTime: number,
-  keys: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition, dx = 0, dy = 0,
+  workstation: Workstation, dx = 0, dy = 0,
 ): void {
   ctx.save();
   ctx.translate(50 + dx, -10 + dy);
-  drawBearScene(ctx, null, null, keys, mouse, character, facing, noRub, null,
+  drawBearScene(ctx, null, null, workstation, character, facing, noRub, null,
     retreatAt(retreatTime), 1 - between(retreatTime, 120, 550));
   ctx.restore();
 }
 
 export function drawCharacterSwitch(ctx: CanvasRenderingContext2D, time: number, from: Character, to: Character,
-  facing: Facing, keys: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition,
+  facing: Facing, workstation: Workstation,
 ): void {
   const oldX = from === '一二' ? 423 : 418;
   const newX = from === '一二' ? 239 : 258;
@@ -162,7 +161,7 @@ export function drawCharacterSwitch(ctx: CanvasRenderingContext2D, time: number,
 
   if (time >= 4_040) {
     // 接班角色和椅子沿摸鱼退椅的同一段轨迹倒着滑回桌前。
-    drawSeated(ctx, to, facing, Math.min(retreatDuration, characterSwitchMs - Math.max(time, returnStart)), keys, mouse);
+    drawSeated(ctx, to, facing, Math.min(retreatDuration, characterSwitchMs - Math.max(time, returnStart)), workstation);
     ctx.restore();
     return;
   }
@@ -175,7 +174,7 @@ export function drawCharacterSwitch(ctx: CanvasRenderingContext2D, time: number,
   const chairColor = between(time, 3_510, 3_780);
   const chairY = -4 * park / parkDistance * unpark;
   if (!offChair) {
-    drawSeated(ctx, from, facing, time, keys, mouse, sharedDrift, chairY);
+    drawSeated(ctx, from, facing, time, workstation, sharedDrift, chairY);
   } else {
     if (chairColor < 1) drawParkedChair(ctx, from, park * unpark, chairY, 1);
     if (chairColor > 0) drawParkedChair(ctx, to, park * unpark, chairY, chairColor);

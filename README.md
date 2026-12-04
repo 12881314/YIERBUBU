@@ -138,6 +138,7 @@
         <li><strong>无级缩放</strong>：<code>25%</code> – <code>150%</code> 实时调整窗口尺寸，自动夹紧防止越出屏幕</li>
         <li><strong>始终置顶</strong>：一键开关窗口置顶层级</li>
         <li><strong>按键投影</strong>：一键开关立体光柱与浮起键帽投影（默认关闭）</li>
+        <li><strong>键鼠方向</strong>：默认「正向」，选择「反向」可将键盘和鼠标转向一二或布布</li>
       </ul>
     </td>
     <td width="50%" valign="top">

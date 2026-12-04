@@ -3,8 +3,8 @@ import { createKeycapProjection, type KeyPlacement } from './keyboard';
 
 const maxProjections = 6;
 
-export function showKeyProjection(layer: HTMLElement, key: KeyPlacement, character: Character): void {
-  const { canvas, center, width, light } = createKeycapProjection(key, character);
+export function showKeyProjection(layer: HTMLElement, key: KeyPlacement, character: Character, devicesFacePet: boolean): void {
+  const { canvas, center, width, light } = createKeycapProjection(key, character, devicesFacePet);
   const origin = document.createElement('span');
   origin.className = 'key-projection-origin';
   origin.style.left = `${center.x / scene.width * 100}%`;

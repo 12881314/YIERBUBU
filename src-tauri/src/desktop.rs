@@ -37,6 +37,7 @@ struct Preferences {
     scale: u16,
     always_on_top: bool,
     key_projection: bool,
+    devices_face_pet: bool,
 }
 
 impl Default for Preferences {
@@ -46,6 +47,7 @@ impl Default for Preferences {
             scale: 100,
             always_on_top: true,
             key_projection: false,
+            devices_face_pet: false,
         }
     }
 }
@@ -57,6 +59,7 @@ pub enum PreferenceChange {
     Scale(u16),
     AlwaysOnTop(bool),
     KeyProjection(bool),
+    DevicesFacePet(bool),
     Autostart(bool),
 }
 
@@ -256,6 +259,7 @@ pub fn set_pet_preference(
         }
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
+        PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::Autostart(_) => unreachable!(),
     }
     if let Some(task) = file.pending_save.take() {
@@ -266,7 +270,9 @@ pub fn set_pet_preference(
     drop(file);
     if matches!(
         change,
-        PreferenceChange::Character(_) | PreferenceChange::KeyProjection(_)
+        PreferenceChange::Character(_)
+            | PreferenceChange::KeyProjection(_)
+            | PreferenceChange::DevicesFacePet(_)
     ) {
         window
             .emit("pet-preferences", preferences)

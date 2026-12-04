@@ -1,4 +1,5 @@
 type KeyColor = 'base' | 'primary' | 'secondary' | 'accent';
+type Hand = 'left' | 'right';
 export type Facing = 'left' | 'center' | 'right';
 
 interface Key {
@@ -8,12 +9,17 @@ interface Key {
   fill?: KeyColor;
 }
 
-export interface KeyPlacement extends Omit<Key, 'units'> {
+interface KeyPosition {
   x: number;
   y: number;
-  width: number;
-  hand: 'left' | 'right';
+  hand: Hand;
   facing: Facing;
+}
+
+export interface KeyPlacement extends Omit<Key, 'units'> {
+  width: number;
+  normal: KeyPosition;
+  reversed: KeyPosition;
 }
 
 const secondaryHighlight = { released: '#b7dfdf', pressed: '#87cacb' };
@@ -91,18 +97,29 @@ const projection = new DOMMatrix()
   .multiply(new DOMMatrix([1, 0.047, -0.22, 0.78, 0, 0]))
   .translate(-deckWidth / 2, 0);
 export const keyboardCenterX = projection.transformPoint({ x: deckWidth / 2, y: deckHeight / 2 }).x;
+export const keyboardDepthAngle = Math.atan2(-projection.c, projection.d);
 const sceneToKeyboard = projection.inverse();
 
 const leftHandKeysPerRow = [7, 6, 6, 6, 4];
+// 反向后按画面里的落点分配双爪，键盘中线附近的 7、Y、H、N 由画面右爪按下。
+const rightHandKeysPerReversedRow = [8, 7, 7, 7, 4];
 const positions: KeyPlacement[] = rows.flatMap((row, rowIndex) => {
   let startX = padding;
   return row.map(({ units = 1, ...key }, column) => {
     const cellWidth = units * unitWidth;
+    const width = cellWidth - 3;
+    const y = padding + rowIndex * rowPitch;
     const keyCenter = (startX - padding + cellWidth / 2) / unitWidth;
+    const facing = keyCenter < 5 ? 'left' : keyCenter < 10 ? 'center' : 'right';
     const placement: KeyPlacement = {
-      ...key, x: startX, y: padding + rowIndex * rowPitch, width: cellWidth - 3,
-      hand: column < leftHandKeysPerRow[rowIndex] ? 'left' : 'right',
-      facing: keyCenter < 5 ? 'left' : keyCenter < 10 ? 'center' : 'right',
+      ...key, width,
+      normal: { x: startX, y, hand: column < leftHandKeysPerRow[rowIndex] ? 'left' : 'right', facing },
+      reversed: {
+        x: deckWidth - startX - width,
+        y: deckHeight - y - keyHeight,
+        hand: column < rightHandKeysPerReversedRow[rowIndex] ? 'right' : 'left',
+        facing: facing === 'center' ? facing : facing === 'left' ? 'right' : 'left',
+      },
     };
     startX += cellWidth;
     return placement;
@@ -118,17 +135,25 @@ export function keyForCode(code: string): KeyPlacement | undefined {
   return keysByCode.get(code);
 }
 
-export function keyAtPoint(x: number, y: number): KeyPlacement | undefined {
-  const point = sceneToKeyboard.transformPoint({ x, y });
-  return positions.find(key => point.x >= key.x && point.x <= key.x + key.width
-    && point.y >= key.y && point.y <= key.y + keyHeight + capDepth);
+export function keyPosition(key: KeyPlacement, devicesFacePet: boolean): KeyPosition {
+  return devicesFacePet ? key.reversed : key.normal;
 }
 
-export function keyPoint(key: KeyPlacement, pressDepth: number): DOMPoint {
-  // 掌端碰键的上半部。长空格键靠左按，深度和键帽使用同一套投影。
+export function keyAtPoint(x: number, y: number, devicesFacePet: boolean): KeyPlacement | undefined {
+  const point = sceneToKeyboard.transformPoint({ x, y });
+  return positions.find(key => {
+    const { x, y } = keyPosition(key, devicesFacePet);
+    return point.x >= x && point.x <= x + key.width && point.y >= y && point.y <= y + keyHeight + capDepth;
+  });
+}
+
+export function keyPoint(key: KeyPlacement, pressDepth: number, devicesFacePet = false): DOMPoint {
+  const { x, y } = keyPosition(key, devicesFacePet);
+  // 空格键的落点跟随按键的那只爪换边。
+  const contact = key.code === 'Space' ? (devicesFacePet ? 0.69 : 0.31) : 0.5;
   return projection.transformPoint({
-    x: key.x + key.width * (key.code === 'Space' ? 0.31 : 0.5),
-    y: key.y + keyHeight * 0.3 + capDepth * pressDepth,
+    x: x + key.width * contact,
+    y: y + keyHeight * 0.3 + capDepth * pressDepth,
   });
 }
 
@@ -146,19 +171,30 @@ function roundedBox(
 }
 
 function drawKeycap(
-  ctx: CanvasRenderingContext2D, key: KeyPlacement, palette: (typeof palettes)[keyof typeof palettes], depth: number,
+  ctx: CanvasRenderingContext2D, key: KeyPlacement, { x, y }: KeyPosition,
+  palette: (typeof palettes)[keyof typeof palettes], depth: number, devicesFacePet: boolean,
 ): void {
   const pressed = capDepth * depth;
   // 键帽侧壁的位置固定，上表面和字一起下移。按到底时露出的侧壁消失。
-  roundedBox(ctx, key.x, key.y + capDepth, key.width, keyHeight, 5, palette.side, 1.5);
+  roundedBox(ctx, x, y + capDepth, key.width, keyHeight, 5, palette.side, 1.5);
   const fill = palette[key.fill ?? 'base'];
-  roundedBox(ctx, key.x, key.y + pressed, key.width, keyHeight, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
+  roundedBox(ctx, x, y + pressed, key.width, keyHeight, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
   ctx.fillStyle = palette.ink;
   ctx.font = `700 ${key.label.length > 1 ? 9 : 12}px system-ui, sans-serif`;
-  ctx.fillText(key.label, key.x + key.width / 2, key.y + pressed + keyHeight / 2 + 0.5);
+  const labelX = x + key.width / 2;
+  const labelY = y + pressed + keyHeight / 2;
+  if (devicesFacePet) {
+    ctx.save();
+    ctx.translate(labelX, labelY);
+    ctx.rotate(Math.PI);
+    ctx.fillText(key.label, 0, 0.5);
+    ctx.restore();
+  } else {
+    ctx.fillText(key.label, labelX, labelY + 0.5);
+  }
 }
 
-export function createKeycapProjection(key: KeyPlacement, character: keyof typeof palettes) {
+export function createKeycapProjection(key: KeyPlacement, character: keyof typeof palettes, devicesFacePet: boolean) {
   const canvas = document.createElement('canvas');
   const depth = keyHeight + capDepth;
   const padding = 2;
@@ -172,18 +208,21 @@ export function createKeycapProjection(key: KeyPlacement, character: keyof typeo
   ctx.scale(resolution, resolution);
   ctx.translate(padding - projection.c * depth, padding);
   ctx.transform(projection.a, projection.b, projection.c, projection.d, 0, 0);
-  ctx.translate(-key.x, -key.y);
+  const position = keyPosition(key, devicesFacePet);
+  const { x, y } = position;
+  ctx.translate(-x, -y);
   ctx.lineJoin = 'round';
   ctx.strokeStyle = palette.ink;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  drawKeycap(ctx, key, palette, 0);
-  const center = projection.transformPoint({ x: key.x + key.width / 2, y: key.y + keyHeight / 2 + 1 });
+  drawKeycap(ctx, key, position, palette, 0, devicesFacePet);
+  const center = projection.transformPoint({ x: x + key.width / 2, y: y + keyHeight / 2 + 1 });
   return { canvas, center, width, light: palette.primary };
 }
 
 export function drawKeyboard(
   ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
+  devicesFacePet: boolean,
 ): void {
   const palette = palettes[character];
   ctx.save();
@@ -197,7 +236,7 @@ export function drawKeyboard(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const key of positions) {
-    drawKeycap(ctx, key, palette, pressDepths.get(key) ?? 0);
+    drawKeycap(ctx, key, keyPosition(key, devicesFacePet), palette, pressDepths.get(key) ?? 0, devicesFacePet);
   }
 
   ctx.restore();

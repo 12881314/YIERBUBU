@@ -1,10 +1,8 @@
 import {
   bearToScene, bubuHead, bubuHeadStrokeClip, bubuHeadWhileRubbing, collar, colors, drawSceneChair, ink, outlineWidth,
-  smile, type Character,
+  smile, drawWorkstation, type Character, type Workstation,
 } from './bearScene';
 import { bell, clamp, clipAboveKeyboard, easeInCubic, easeOutBack, easeOutCubic, mix, oval, smoothStep } from './drawUtils';
-import { drawKeyboard, type KeyPlacement } from './keyboard';
-import { drawMouse, type MousePosition } from './mouse';
 
 // 还原 681.gif（一二）与 682.gif（布布）的 24 帧「粗现」节奏（0–2300ms），
 // 再在 2300–3000ms 平滑过渡到正常 3/4 坐姿待机。
@@ -356,8 +354,7 @@ export function drawEntrance(
   ctx: CanvasRenderingContext2D,
   elapsedMs: number,
   character: Character,
-  pressDepths: ReadonlyMap<KeyPlacement, number>,
-  mouse: MousePosition,
+  workstation: Workstation,
 ): void {
   const pose = poseAt(clamp(elapsedMs, 0, entranceMs));
   const isBubu = character === '布布';
@@ -424,8 +421,7 @@ export function drawEntrance(
   ctx.restore();
 
   // 3. 键盘与鼠标：固定在前景，支持出场期间按键帽仍实时响应。
-  drawKeyboard(ctx, pressDepths, character);
-  drawMouse(ctx, mouse, !isBubu);
+  drawWorkstation(ctx, workstation, character);
 
   // 4. 头部：钻出期严格裁在键盘后沿上方，落座后与 bearScene.ts 绘制层级一致。
   ctx.save();

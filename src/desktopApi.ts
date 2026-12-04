@@ -10,6 +10,7 @@ export interface PetPreferences {
   scale: number;
   alwaysOnTop: boolean;
   keyProjection: boolean;
+  devicesFacePet: boolean;
 }
 
 export type PreferenceChange =

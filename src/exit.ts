@@ -1,7 +1,7 @@
-import { bearToScene, drawBearScene, ink, type Character } from './bearScene';
+import { bearToScene, drawBearScene, drawWorkstation, ink, type Character, type Workstation } from './bearScene';
 import { clamp, easeOutCubic, smoothStep } from './drawUtils';
-import { drawKeyboard, type KeyPlacement } from './keyboard';
-import { drawMouse, type MousePosition } from './mouse';
+import { drawKeyboard } from './keyboard';
+import { drawMouse } from './mouse';
 
 // 还原 697.gif（一二）与 698.gif（布布）的「蹬桌下班」退场动作：
 // 0–160ms 静默态实心微沉起势 + 皱眉，160–2700ms 播放 #3–#23 蹬远旋转退场，
@@ -136,8 +136,7 @@ function drawKickedWorkstation(
   ctx: CanvasRenderingContext2D,
   rawFrame: number,
   character: Character,
-  pressDepths: ReadonlyMap<KeyPlacement, number>,
-  mouse: MousePosition,
+  { pressDepths, mouse, devicesFacePet }: Workstation,
 ): void {
   const isBubu = character === '布布';
   let kbDx = 0;
@@ -164,12 +163,12 @@ function drawKickedWorkstation(
   ctx.translate(300 + kbDx, 395 + kbDy);
   ctx.rotate(kbRot);
   ctx.translate(-300, -395);
-  drawKeyboard(ctx, pressDepths, character);
+  drawKeyboard(ctx, pressDepths, character, devicesFacePet);
   ctx.restore();
 
   ctx.save();
   ctx.translate(mouseDx, mouseDy);
-  drawMouse(ctx, mouse, !isBubu);
+  drawMouse(ctx, mouse, !isBubu, devicesFacePet);
   ctx.restore();
 }
 
@@ -177,22 +176,19 @@ export function drawExit(
   ctx: CanvasRenderingContext2D,
   elapsedMs: number,
   character: Character,
-  pressDepths: ReadonlyMap<KeyPlacement, number>,
-  mouse: MousePosition,
+  workstation: Workstation,
 ): void {
   const t = clamp(elapsedMs, 0, exitMs);
-  const isBubu = character === '布布';
 
   if (t < prepMs) {
     const p = easeOutCubic(t / prepMs);
     ctx.save();
     ctx.translate(0, 4 * p);
-    drawBearScene(ctx, null, null, pressDepths, mouse, character, 'left', noRub, null, undefined, 0);
+    drawBearScene(ctx, null, null, workstation, character, 'left', noRub, null, undefined, 0);
     if (t >= 60) drawTransitionBrows(ctx);
     ctx.restore();
 
-    drawKeyboard(ctx, pressDepths, character);
-    drawMouse(ctx, mouse, !isBubu);
+    drawWorkstation(ctx, workstation, character);
     return;
   }
 
@@ -201,5 +197,5 @@ export function drawExit(
 
   drawSpriteFrame(ctx, character, frameIndex, rawFrame);
   drawXiabanText(ctx, rawFrame);
-  drawKickedWorkstation(ctx, rawFrame, character, pressDepths, mouse);
+  drawKickedWorkstation(ctx, rawFrame, character, workstation);
 }

@@ -6,6 +6,7 @@ const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
 const status = document.querySelector<HTMLParagraphElement>('#settings-status')!;
 const scale = document.querySelector<HTMLInputElement>('#pet-scale')!;
 const scaleValue = document.querySelector<HTMLOutputElement>('#scale-value')!;
+const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
@@ -35,6 +36,7 @@ function displayScale(value: string): void {
 function displayPreferences(preferences: PetPreferences, autostart: boolean): void {
   scale.value = String(preferences.scale);
   displayScale(scale.value);
+  deviceDirection.value = String(preferences.devicesFacePet);
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
     if (input.name === 'autostart') {
       input.checked = autostart;
@@ -113,7 +115,9 @@ macosInputAction.addEventListener('click', () => {
   void updateMacosInput(macosInputState !== 'running');
 });
 
-function preferenceFor(input: HTMLInputElement): PreferenceChange | undefined {
+function preferenceFor(input: EventTarget | null): PreferenceChange | undefined {
+  if (input === deviceDirection) return { kind: 'devicesFacePet', value: deviceDirection.value === 'true' };
+  if (!(input instanceof HTMLInputElement)) return;
   switch (input.name) {
     case 'character':
       return { kind: 'character', value: input.value === '布布' ? '布布' : '一二' };
@@ -153,7 +157,6 @@ scale.addEventListener('input', () => {
 
 form.addEventListener('submit', (event) => event.preventDefault());
 form.addEventListener('change', (event) => {
-  if (!(event.target instanceof HTMLInputElement)) return;
   const change = preferenceFor(event.target);
   if (!change) return;
   saving = saving.then(() => savePreference(change));

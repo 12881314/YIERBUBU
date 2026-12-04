@@ -729,23 +729,29 @@ export function drawSceneChair(
   ctx.restore();
 }
 
-function drawWorkstation(
-  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition, character: Character,
-  opacity: number,
+export interface Workstation {
+  pressDepths: ReadonlyMap<KeyPlacement, number>;
+  mouse: MousePosition;
+  devicesFacePet: boolean;
+}
+
+export function drawWorkstation(
+  ctx: CanvasRenderingContext2D, { pressDepths, mouse, devicesFacePet }: Workstation, character: Character, opacity = 1,
 ): void {
   if (opacity === 0) return;
   ctx.save();
   ctx.globalAlpha *= opacity;
-  drawKeyboard(ctx, pressDepths, character);
-  drawMouse(ctx, mouse, character === '一二');
+  drawKeyboard(ctx, pressDepths, character, devicesFacePet);
+  drawMouse(ctx, mouse, character === '一二', devicesFacePet);
   ctx.restore();
 }
 
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
-  pressDepths: ReadonlyMap<KeyPlacement, number>, mouse: MousePosition, character: Character, facing: Facing, rub: HeadRubMotion,
+  workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: DeskIdlePose | null,
 ): HeadHitArea {
+  const { mouse } = workstation;
   const seatBlend = chair?.seatBlend ?? 0;
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
@@ -889,7 +895,7 @@ export function drawBearScene(
 
   // 桌面固定在键盘所在的位置，椅子带着角色移动，脚抬过桌沿才画到前面。
   if (chair && chair.desk > 0) drawFishingDesk(ctx, chair.desk);
-  drawWorkstation(ctx, pressDepths, mouse, character, workstationOpacity * (1 - (chair?.desk ?? 0)));
+  drawWorkstation(ctx, workstation, character, workstationOpacity * (1 - (chair?.desk ?? 0)));
 
   ctx.save();
   applyBearStyle(ctx, bodyInScene, character);

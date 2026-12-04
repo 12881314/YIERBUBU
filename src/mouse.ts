@@ -1,3 +1,5 @@
+import { keyboardDepthAngle } from './keyboard';
+
 export interface MousePosition {
   x: number;
   y: number;
@@ -18,20 +20,22 @@ export function mouseGripPoint({ x, y }: MousePosition): MousePosition {
   return { x: x + 7, y: y + 5 };
 }
 
-export function drawMouse(ctx: CanvasRenderingContext2D, position: MousePosition, pink: boolean): void {
+export function drawMouse(ctx: CanvasRenderingContext2D, position: MousePosition, pink: boolean, devicesFacePet: boolean): void {
   ctx.save();
   ctx.translate(position.x, position.y);
-  ctx.rotate(0.12);
+  ctx.rotate(devicesFacePet ? Math.PI + keyboardDepthAngle : 0.12);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.strokeStyle = ink;
   ctx.lineWidth = 2.8;
 
-  ctx.translate(0, 3);
+  // 鼠标反向后，底壳仍向画面下方偏移。
+  const sideOffset = devicesFacePet ? -3 : 3;
+  ctx.translate(0, sideOffset);
   ctx.fillStyle = pink ? '#dc8ea4' : '#a5c9c8';
   ctx.fill(body);
   ctx.stroke(body);
-  ctx.translate(0, -3);
+  ctx.translate(0, -sideOffset);
   ctx.fillStyle = pink ? '#ffc6d5' : '#cde5e3';
   ctx.fill(body);
   ctx.stroke(body);
