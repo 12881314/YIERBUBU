@@ -41,6 +41,14 @@
             <label class="switch-row">始终置顶<input type="checkbox" name="alwaysOnTop"></label>
             <label class="switch-row">开机自启动<input type="checkbox" name="autostart"></label>
           </section>
+          <section id="game-mode" aria-labelledby="game-mode-label" hidden>
+            <div class="switch-row">
+              <h2 id="game-mode-label">游戏模式</h2>
+              <button type="button" id="game-mode-action" aria-labelledby="game-mode-label game-mode-action">开启</button>
+              <span id="game-mode-active" hidden>已开启</span>
+            </div>
+            <p id="game-mode-status" role="status"></p>
+          </section>
           <section aria-labelledby="interaction-title">
             <h2 id="interaction-title">交互</h2>
             <label class="switch-row">按键投影<input type="checkbox" name="keyProjection"></label>
@@ -62,6 +70,16 @@
         </fieldset>
         <p role="status" id="settings-status" hidden></p>
       </form>
+      <dialog id="game-mode-dialog" aria-labelledby="game-mode-title" aria-describedby="game-mode-description">
+        <form method="dialog">
+          <h2 id="game-mode-title">是否重启 YIERBUBU 进入游戏模式？</h2>
+          <p id="game-mode-description">重启后，YIERBUBU 将以管理员身份运行。</p>
+          <div class="dialog-actions">
+            <button value="cancel" autofocus>取消</button>
+            <button value="restart">重启</button>
+          </div>
+        </form>
+      </dialog>
     </main>
     <script type="module" src="/src/settings.ts"></script>
   </body>

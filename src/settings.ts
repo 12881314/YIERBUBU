@@ -10,6 +10,11 @@ const ranges = (['scale', 'opacity'] as const).map((kind) => ({
   output: document.querySelector<HTMLOutputElement>(`#${kind}-value`)!,
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
+const gameMode = document.querySelector<HTMLElement>('#game-mode')!;
+const gameModeAction = document.querySelector<HTMLButtonElement>('#game-mode-action')!;
+const gameModeActive = document.querySelector<HTMLSpanElement>('#game-mode-active')!;
+const gameModeStatus = document.querySelector<HTMLParagraphElement>('#game-mode-status')!;
+const gameModeDialog = document.querySelector<HTMLDialogElement>('#game-mode-dialog')!;
 const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
@@ -62,14 +67,39 @@ async function loadSettings(): Promise<void> {
     return;
   }
   try {
-    const { preferences, autostart, macosInput } = await tauri.core.invoke<PetSettings>('get_pet_settings');
+    const { preferences, autostart, gameMode: gameModeEnabled, macosInput } =
+      await tauri.core.invoke<PetSettings>('get_pet_settings');
     displayPreferences(preferences, autostart);
     displayMacosInput(macosInput);
+    gameMode.hidden = gameModeEnabled === undefined;
+    gameModeAction.hidden = gameModeEnabled === true;
+    gameModeActive.hidden = gameModeEnabled !== true;
     fields.disabled = false;
   } catch (error) {
     showError('读取设置失败。', error);
   }
 }
+
+gameModeAction.addEventListener('click', () => {
+  gameModeStatus.textContent = '';
+  gameModeDialog.showModal();
+});
+
+gameModeDialog.addEventListener('submit', async (event) => {
+  if (!tauri || event.submitter?.getAttribute('value') !== 'restart') return;
+  event.preventDefault();
+  fields.disabled = true;
+  gameModeDialog.close();
+  gameModeStatus.textContent = '正在请求 Windows 管理员权限…';
+  try {
+    await saving;
+    await tauri.core.invoke('restart_in_game_mode');
+  } catch (error) {
+    gameModeStatus.textContent = typeof error === 'string' ? error : '无法重启 YIERBUBU，请重试。';
+    fields.disabled = false;
+    gameModeAction.focus();
+  }
+});
 
 function displayMacosInput(state: MacosInputStatus | undefined): void {
   macosInputState = state;

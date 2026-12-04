@@ -174,7 +174,8 @@ h2 {
   }
 }
 
-#macos-input button {
+.switch-row button,
+.dialog-actions button {
   padding: 4px 10px;
   border: 1px solid #e3d4cd;
   border-radius: 7px;
@@ -183,10 +184,49 @@ h2 {
   font: inherit;
 }
 
-#macos-input-status {
+#macos-input-status,
+#game-mode-active,
+#game-mode-status {
   margin: 0 0 8px;
   color: #725347;
   font-size: 13px;
+}
+
+#game-mode .switch-row { padding: 0 0 6px; }
+#game-mode-active { margin: 0; }
+#game-mode-status:empty { margin: 0; }
+
+#game-mode-dialog {
+  box-sizing: border-box;
+  width: min(360px, calc(100% - 32px));
+  padding: 20px;
+  border: 0;
+  border-radius: 12px;
+  background: #fffdfa;
+  color: inherit;
+  box-shadow: 0 8px 28px #432c2533;
+}
+
+#game-mode-dialog::backdrop { background: #432c2559; }
+
+#game-mode-dialog h2 {
+  color: inherit;
+  font-size: 17px;
+  text-wrap: balance;
+}
+
+#game-mode-dialog p { margin: 10px 0 18px; }
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dialog-actions button[value="restart"] {
+  border-color: #70493d;
+  background: #70493d;
+  color: #fffaf7;
 }
 
 #settings-status {

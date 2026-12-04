@@ -5,10 +5,18 @@ use tauri::Manager;
 mod desktop;
 #[cfg(target_os = "macos")]
 mod dock_menu;
+#[cfg(windows)]
+mod game_mode;
 #[cfg(any(windows, target_os = "macos"))]
 mod pet_input;
 
 fn main() {
+    #[cfg(windows)]
+    if let Err(error) = game_mode::prepare_startup() {
+        eprintln!("failed to start Windows game mode: {error}");
+        std::process::exit(1);
+    }
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_existing(app);
@@ -27,6 +35,8 @@ fn main() {
             desktop::set_pet_preference,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
+            #[cfg(windows)]
+            game_mode::restart_in_game_mode,
             #[cfg(any(windows, target_os = "macos"))]
             desktop::pet_menu_paused,
             #[cfg(any(windows, target_os = "macos"))]

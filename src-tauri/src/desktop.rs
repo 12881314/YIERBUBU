@@ -174,6 +174,8 @@ pub struct PetSettings {
     preferences: Preferences,
     input_enabled: bool,
     autostart: bool,
+    #[cfg(windows)]
+    game_mode: bool,
     #[cfg(target_os = "macos")]
     macos_input: InputStatus,
 }
@@ -189,6 +191,8 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
         preferences: desktop.file.lock().unwrap().saved.preferences,
         input_enabled: desktop.input_enabled(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        #[cfg(windows)]
+        game_mode: crate::game_mode::is_elevated(),
         #[cfg(target_os = "macos")]
         macos_input,
     }
