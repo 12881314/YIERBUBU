@@ -9,6 +9,7 @@ import {
   type BearIdlePose,
 } from './idleActions';
 import { clamp, mix, oval, smoothStep } from './drawUtils';
+import { drawWhistleEye, drawWhistleMouth, drawWhistleNotes } from './whistle';
 
 export const scene = { width: 600, height: 500 };
 
@@ -292,8 +293,10 @@ function drawHead(
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
   const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
+  const whistle = deskIdle?.kind === 'whistle' ? deskIdle.pose : null;
   const idleDx = phone ? phone.hunch * 1.4 + phone.headExtraX : tea ? tea.headDx : boba ? boba.headDx : sleep ? sleep.headDx : 0;
-  const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : boba ? boba.headDy : sleep ? sleep.headDy : 0;
+  const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : boba ? boba.headDy
+    : sleep ? sleep.headDy : whistle?.headRise ?? 0;
   const idleRot = phone ? phone.hunch * 0.02 + phone.headExtraRot : tea ? tea.headRot : boba ? boba.headRot : sleep ? sleep.headRot : 0;
   const idleScaleX = phone ? 1 - phone.headSquash : boba ? boba.headSquashX : sleep ? sleep.headSquashX : 1;
   const idleScaleY = phone ? 1 + phone.headSquash : boba ? boba.headSquashY : sleep ? sleep.headSquashY : 1;
@@ -393,7 +396,10 @@ function drawHead(
       ctx.translate(-111, -109);
     }
     ctx.lineWidth = 2.9;
-    if (sleep && sleep.eyeOpen < 0.99) {
+    if (whistle) {
+      drawWhistleEye(ctx, 84.5, centered ? 109 : 108.5, whistle);
+      drawWhistleEye(ctx, 137.5, centered ? 109 : 109.5, whistle);
+    } else if (sleep && sleep.eyeOpen < 0.99) {
       drawMorphEye(ctx, 84.5, centered ? 109 : 108.5, sleep.eyeOpen);
       drawMorphEye(ctx, 137.5, centered ? 109 : 109.5, sleep.eyeOpen);
     } else if (tea && tea.eyeDash > 0.04) {
@@ -407,7 +413,9 @@ function drawHead(
       oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
     }
     if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
-    if (sleep && sleep.sleepMouth > 0.01) {
+    if (whistle) {
+      drawWhistleMouth(ctx, smile, whistle);
+    } else if (sleep && sleep.sleepMouth > 0.01) {
       if (sleep.sleepMouth < 0.99) {
         ctx.save();
         ctx.globalAlpha *= 1 - sleep.sleepMouth;
@@ -436,6 +444,7 @@ function drawHead(
     ctx.restore();
     drawRubbingPaw(ctx, rub, character);
   }
+  if (whistle) drawWhistleNotes(ctx, whistle, 1 - rub.amount);
   ctx.restore();
   return { hitArea, transform, paths };
 }
