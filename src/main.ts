@@ -14,6 +14,8 @@ import { drawEntrance, entranceMs } from './entrance';
 import { drawExit, exitMs, redrawWhenExitLoads } from './exit';
 import { redrawWhenChairLoads } from './swivelChair';
 import { seatedReferenceReady } from './chairLimbs';
+import { drawStretchFrame, stretchFramesReady } from './stretch';
+import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 
@@ -77,20 +79,22 @@ interface FishingMotion {
 }
 
 type LongIdleKind = 'fishing' | 'phone';
-type ShortIdleKind = 'tea' | 'boba';
 
-const shortIdleKinds: readonly ShortIdleKind[] = ['tea', 'boba'];
+const shortIdleDurations = {
+  tea: teaDurationMs,
+  boba: bobaDurationMs,
+  stretch: stretchDurationMs,
+};
+type ShortIdleKind = keyof typeof shortIdleDurations;
+const shortIdleKinds = Object.keys(shortIdleDurations) as ShortIdleKind[];
 
 function isShortIdle(kind: IdleKind): kind is ShortIdleKind {
-  return (shortIdleKinds as readonly IdleKind[]).includes(kind);
-}
-
-function shortIdleDuration(kind: ShortIdleKind): number {
-  return kind === 'tea' ? teaDurationMs : bobaDurationMs;
+  return Object.hasOwn(shortIdleDurations, kind);
 }
 
 function pickShortIdle(): ShortIdleKind {
-  return shortIdleKinds[Math.floor(Math.random() * shortIdleKinds.length)];
+  const kinds = stretchFramesReady() && seatedReferenceReady() ? shortIdleKinds : shortIdleKinds.filter(kind => kind !== 'stretch');
+  return kinds[Math.floor(Math.random() * kinds.length)];
 }
 
 function randomShortIdleDelay(): number {
@@ -106,6 +110,7 @@ const idleDescriptions: Record<IdleKind, string> = {
   phone: '正在偷偷玩手机',
   tea: '正在喝热茶',
   boba: '正在喝珍珠奶茶',
+  stretch: '正在伸懒腰',
   sleep: '正在打瞌睡',
 };
 
@@ -287,11 +292,11 @@ async function startBearScene(
     if (reducedMotion.matches) {
       if (idleExit?.kind === 'desk') idleExit = null;
       return activeIdle && activeIdle.kind !== 'fishing'
-        ? deskIdlePoseAt(activeIdle.kind, deskIdleEnterMs[activeIdle.kind], true)
+        ? deskIdlePoseAt(activeIdle.kind, deskIdleEnterMs[activeIdle.kind], true, character)
         : null;
     }
     if (activeIdle && activeIdle.kind !== 'fishing') {
-      return deskIdlePoseAt(activeIdle.kind, now - activeIdle.startedAt, false);
+      return deskIdlePoseAt(activeIdle.kind, now - activeIdle.startedAt, false, character);
     }
     if (idleExit?.kind === 'desk') {
       const pose = deskIdleExitPoseAt(idleExit.from, now - idleExit.at);
@@ -337,7 +342,7 @@ async function startBearScene(
     if (!reducedMotion.matches) {
       idleExit = activeIdle.kind === 'fishing'
         ? { kind: 'fishing', at: now, elapsedMs }
-        : { kind: 'desk', at: now, from: deskIdlePoseAt(activeIdle.kind, elapsedMs, false) };
+        : { kind: 'desk', at: now, from: deskIdlePoseAt(activeIdle.kind, elapsedMs, false, character) };
     } else {
       idleExit = null;
     }
@@ -367,7 +372,7 @@ async function startBearScene(
     }
 
     if (isShortIdle(activeIdle.kind)) {
-      const remaining = activeIdle.startedAt + shortIdleDuration(activeIdle.kind) - now;
+      const remaining = activeIdle.startedAt + shortIdleDurations[activeIdle.kind] - now;
       if (remaining <= 0) {
         beginIdleExit(now);
         scheduleMotion();
@@ -453,6 +458,14 @@ async function startBearScene(
       return;
     }
     fishingFrameVisible = amount >= fishingHandoff;
+    if (deskIdle?.kind === 'stretch') {
+      const { artwork, chairMs } = deskIdle.pose;
+      const chair = stretchChairMotion(chairMs);
+      headHitArea = artwork
+        ? drawStretchFrame(ctx, workstation, character, artwork, chair)
+        : drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion, chair);
+      return;
+    }
     if (!fishing || amount === 0) {
       headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
         undefined, 1, deskIdle);

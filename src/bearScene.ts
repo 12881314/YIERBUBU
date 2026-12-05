@@ -6,7 +6,7 @@ import { clipAboveDesk, drawFishingDesk, drawFishingFeet, drawScoopingFish } fro
 import {
   drawBobaCupAndArms, drawBobaEye, drawMorphEye, drawPhoneAndPaws, drawPhoneBrows, drawRightFoldedForearm,
   drawShockSparks, drawSleepMouth, drawSleepTorsoAndLeftArm, drawTeaEye, drawTeaMouth, drawTeaMugAndArms, drawZzz,
-  type DeskIdlePose,
+  type BearIdlePose,
 } from './idleActions';
 import { clamp, mix, oval, smoothStep } from './drawUtils';
 
@@ -264,7 +264,7 @@ function drawHead(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null,
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, bodyPaths: readonly Path2D[] | undefined, gather = 0, align = 0,
-  deskIdle?: DeskIdlePose | null,
+  deskIdle?: BearIdlePose | null,
 ): HeadRenderResult {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
@@ -749,7 +749,8 @@ export function drawWorkstation(
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
-  sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: DeskIdlePose | null,
+  sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
+  characterOnly = false,
 ): HeadHitArea {
   const { mouse } = workstation;
   const seatBlend = chair?.seatBlend ?? 0;
@@ -810,7 +811,7 @@ export function drawBearScene(
     ? { camera: new DOMMatrix().translate(chairShiftX * 2, chairShiftY * 2) }
     : chair;
 
-  drawSceneChair(ctx, character, chairOverlay);
+  if (!characterOnly) drawSceneChair(ctx, character, chairOverlay);
   ctx.save();
   applyBearStyle(ctx, bodyInScene, character);
   let bodyPaths: Path2D[] | undefined;
@@ -894,8 +895,10 @@ export function drawBearScene(
   ctx.restore();
 
   // 桌面固定在键盘所在的位置，椅子带着角色移动，脚抬过桌沿才画到前面。
-  if (chair && chair.desk > 0) drawFishingDesk(ctx, chair.desk);
-  drawWorkstation(ctx, workstation, character, workstationOpacity * (1 - (chair?.desk ?? 0)));
+  if (!characterOnly) {
+    if (chair && chair.desk > 0) drawFishingDesk(ctx, chair.desk);
+    drawWorkstation(ctx, workstation, character, workstationOpacity * (1 - (chair?.desk ?? 0)));
+  }
 
   ctx.save();
   applyBearStyle(ctx, bodyInScene, character);

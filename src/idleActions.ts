@@ -2,8 +2,9 @@ import type { Character } from './bearScene';
 import {
   bell, clamp, clipAboveKeyboard, easeInCubic, easeInOutCubic, easeOutBack, easeOutCubic, mix, oval, plateau, smoothStep,
 } from './drawUtils';
+import { stretchEnterMs, stretchExitPoseAt, stretchPoseAt, type StretchPose } from './stretchMotion';
 
-export type DeskIdleKind = 'phone' | 'tea' | 'boba' | 'sleep';
+export type DeskIdleKind = DeskIdlePose['kind'];
 export type IdleKind = 'fishing' | DeskIdleKind;
 
 export const idleDelayMs = 2 * 60_000;
@@ -33,6 +34,7 @@ export const deskIdleEnterMs: Record<DeskIdleKind, number> = {
   phone: phoneEnterMs,
   tea: teaEnterMs,
   boba: bobaEnterMs,
+  stretch: stretchEnterMs,
   sleep: sleepEnterMs,
 };
 
@@ -109,11 +111,13 @@ export interface BobaPose {
   textStep: number;
 }
 
-export type DeskIdlePose =
+export type BearIdlePose =
   | { kind: 'phone'; pose: PhonePose }
   | { kind: 'tea'; pose: TeaPose }
   | { kind: 'boba'; pose: BobaPose }
   | { kind: 'sleep'; pose: SleepPose };
+
+export type DeskIdlePose = BearIdlePose | { kind: 'stretch'; pose: StretchPose };
 
 const ink = '#48241c';
 const outlineWidth = 3.6;
@@ -687,10 +691,11 @@ function bobaExitPoseAt(exitElapsedMs: number, from: BobaPose): BobaPose | null 
   };
 }
 
-export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, reducedMotion: boolean): DeskIdlePose {
+export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, reducedMotion: boolean, character: Character): DeskIdlePose {
   if (kind === 'phone') return { kind: 'phone', pose: phonePoseAt(elapsedMs, reducedMotion) };
   if (kind === 'tea') return { kind: 'tea', pose: teaPoseAt(elapsedMs, reducedMotion) };
   if (kind === 'boba') return { kind: 'boba', pose: bobaPoseAt(elapsedMs, reducedMotion) };
+  if (kind === 'stretch') return { kind: 'stretch', pose: stretchPoseAt(character, elapsedMs, reducedMotion) };
   return { kind: 'sleep', pose: sleepPoseAt(elapsedMs, reducedMotion) };
 }
 
@@ -706,6 +711,10 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
   if (from.kind === 'boba') {
     const pose = bobaExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'boba', pose } : null;
+  }
+  if (from.kind === 'stretch') {
+    const pose = stretchExitPoseAt(from.pose, exitElapsedMs);
+    return pose ? { kind: 'stretch', pose } : null;
   }
   const pose = sleepExitPoseAt(exitElapsedMs, from.pose);
   return pose ? { kind: 'sleep', pose } : null;
