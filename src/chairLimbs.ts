@@ -1,4 +1,5 @@
 import type { Character } from './bearScene';
+import { mix } from './drawUtils';
 import type { ChairMotion } from './swivelChair';
 
 const seated = new Image();
@@ -22,7 +23,6 @@ const forepaws = [
 
 // 与坐姿图集的上半身对齐，布布的下巴在胸口重叠处收笔。
 const torsoOcclusion = new Path2D('M 82.1 133.5 C 100.1 131.4 127.1 133.8 144.2 141.6 C 151.7 145.2 156.8 152.7 156.8 163.8 L 154 186 L 72 182 L 69.8 163 C 70.4 155 68.9 147 71 143.5 C 73 137.5 76.7 135.6 82.1 133.5 Z');
-const mix = (from: number, to: number, t: number) => from + (to - from) * t;
 
 export function seatedReferenceReady(): boolean {
   return seated.complete && seated.naturalWidth > 0;

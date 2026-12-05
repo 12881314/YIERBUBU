@@ -1,5 +1,6 @@
 import { drawBearScene, drawSceneChair, type Character, type Workstation } from './bearScene';
-import { easeInOut, fishingChairMotion, fishingEnterMs } from './fishingChairMotion';
+import { clamp, mix, smoothStep } from './drawUtils';
+import { fishingChairMotion, fishingEnterMs } from './fishingChairMotion';
 import type { Facing } from './keyboard';
 
 export const characterSwitchMs = 4_720;
@@ -28,9 +29,7 @@ export function switchSpritesReady(): boolean {
   return sprites.complete && sprites.naturalWidth > 0;
 }
 
-const clamp = (n: number) => Math.max(0, Math.min(1, n));
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-const between = (time: number, start: number, end: number) => easeInOut((time - start) / (end - start));
+const between = (time: number, start: number, end: number) => smoothStep((time - start) / (end - start));
 
 interface SpritePose {
   x: number;

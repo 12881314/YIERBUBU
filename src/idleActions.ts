@@ -5,7 +5,7 @@ import {
 import { stretchEnterMs, stretchExitPoseAt, stretchPoseAt, type StretchPose } from './stretchMotion';
 import { whistleEnterMs, whistleExitPoseAt, whistlePoseAt, type WhistlePose } from './whistle';
 
-export type DeskIdleKind = DeskIdlePose['kind'];
+type DeskIdleKind = DeskIdlePose['kind'];
 export type IdleKind = 'fishing' | DeskIdleKind;
 
 export const idleDelayMs = 2 * 60_000;
@@ -45,7 +45,7 @@ export function isLateNight(now = new Date()): boolean {
   return hour >= 23 || hour < 5;
 }
 
-export interface PhonePose {
+interface PhonePose {
   hunch: number;
   headExtraX: number;
   headExtraY: number;
@@ -63,7 +63,7 @@ export interface PhonePose {
   thumbShift: number;
 }
 
-export interface SleepPose {
+interface SleepPose {
   sleepPose: number;
   pawFold: number;
   headDx: number;
@@ -80,7 +80,7 @@ export interface SleepPose {
   shockAlpha: number;
 }
 
-export interface TeaPose {
+interface TeaPose {
   armReach: number;
   mugLift: number;
   sip: number;
@@ -95,7 +95,7 @@ export interface TeaPose {
   breathPuff: number;
 }
 
-export interface BobaPose {
+interface BobaPose {
   armReach: number;
   cupLift: number;
   suck: number;
