@@ -45,9 +45,12 @@ void set_pet_overlay(NSWindow *window, bool enabled) {
     NSWindowCollectionBehavior behavior = window.collectionBehavior;
     behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone | NSWindowCollectionBehaviorFullScreenAuxiliary);
     if (enabled) behavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;
-    if (@available(macOS 13.0, *)) {
+    if ([NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){13, 0, 0}]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
         behavior &= ~(NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary | NSWindowCollectionBehaviorCanJoinAllApplications);
         if (enabled) behavior |= NSWindowCollectionBehaviorCanJoinAllApplications;
+#pragma clang diagnostic pop
     }
     window.collectionBehavior = behavior;
 }
