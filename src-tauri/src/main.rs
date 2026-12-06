@@ -28,7 +28,7 @@ fn main() {
     #[cfg(windows)]
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
-    builder
+    let app = builder
         .setup(desktop::setup)
         .invoke_handler(tauri::generate_handler![
             desktop::get_pet_settings,
@@ -80,26 +80,28 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("failed to build YIERBUBU")
-        .run(|app, event| {
+        .expect("failed to build YIERBUBU");
+    #[cfg(target_os = "macos")]
+    let app = desktop::with_launch_policy(app);
+    app.run(|app, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } = &event
+        {
+            if !has_visible_windows || desktop::pet_needs_recovery(app) {
+                desktop::focus_existing(app);
+            }
+        }
+        if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(windows)]
+            if let Some(input) = app.try_state::<pet_input::PetInput>() {
+                input.stop();
+            }
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen {
-                has_visible_windows,
-                ..
-            } = &event
-            {
-                if !has_visible_windows || desktop::pet_needs_recovery(app) {
-                    desktop::focus_existing(app);
-                }
-            }
-            if matches!(event, tauri::RunEvent::Exit) {
-                #[cfg(windows)]
-                if let Some(input) = app.try_state::<pet_input::PetInput>() {
-                    input.stop();
-                }
-                #[cfg(target_os = "macos")]
-                pet_input::macos::stop();
-                desktop::flush_settings(app);
-            }
-        });
+            pet_input::macos::stop();
+            desktop::flush_settings(app);
+        }
+    });
 }

@@ -25,7 +25,7 @@ use crate::pet_input::macos::{self, InputStatus};
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 680.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 722.0;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum Character {
@@ -68,6 +68,8 @@ pub enum PreferenceChange {
     KeyProjection(bool),
     DevicesFacePet(bool),
     Autostart(bool),
+    #[cfg(target_os = "macos")]
+    OverFullscreen(bool),
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -83,6 +85,8 @@ struct SavedSettings {
     position: Option<Position>,
     #[cfg(target_os = "macos")]
     macos_input_paused: bool,
+    #[cfg(target_os = "macos")]
+    macos_over_fullscreen: bool,
 }
 
 struct SettingsFile {
@@ -178,6 +182,8 @@ pub struct PetSettings {
     game_mode: bool,
     #[cfg(target_os = "macos")]
     macos_input: InputStatus,
+    #[cfg(target_os = "macos")]
+    over_fullscreen: bool,
 }
 
 #[tauri::command]
@@ -187,6 +193,8 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
         let paused = desktop.file.lock().unwrap().saved.macos_input_paused;
         macos::sync(&app, paused)
     };
+    #[cfg(target_os = "macos")]
+    let over_fullscreen = desktop.file.lock().unwrap().saved.macos_over_fullscreen;
     PetSettings {
         preferences: desktop.file.lock().unwrap().saved.preferences,
         input_enabled: desktop.input_enabled(),
@@ -195,6 +203,8 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
         game_mode: crate::game_mode::is_elevated(),
         #[cfg(target_os = "macos")]
         macos_input,
+        #[cfg(target_os = "macos")]
+        over_fullscreen,
     }
 }
 
@@ -261,6 +271,13 @@ pub fn set_pet_preference(
             };
             return result.map_err(|error| error.to_string());
         }
+        #[cfg(target_os = "macos")]
+        PreferenceChange::OverFullscreen(enabled) => {
+            set_over_fullscreen(&app, enabled).map_err(|error| error.to_string())?;
+            if let Some(settings) = app.get_webview_window("settings") {
+                let _ = settings.set_focus();
+            }
+        }
         _ => {}
     }
     let mut file = desktop.file.lock().unwrap();
@@ -280,6 +297,8 @@ pub fn set_pet_preference(
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::Autostart(_) => unreachable!(),
+        #[cfg(target_os = "macos")]
+        PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
     let preferences = file.saved.preferences;
     let saved = if matches!(change, PreferenceChange::Scale(_) | PreferenceChange::Opacity(_)) {
@@ -352,6 +371,34 @@ fn tray_owner(tray: &TrayIcon) -> tauri::Result<windows::Win32::Foundation::HWND
     Ok(windows::Win32::Foundation::HWND(owner as *mut _))
 }
 
+#[cfg(target_os = "macos")]
+fn set_over_fullscreen(app: &AppHandle, enabled: bool) -> tauri::Result<()> {
+    app.set_activation_policy(if enabled {
+        tauri::ActivationPolicy::Accessory
+    } else {
+        tauri::ActivationPolicy::Regular
+    })?;
+    for label in ["main", "pet-menu"] {
+        if let Some(window) = app.get_webview_window(label) {
+            crate::dock_menu::set_overlay(&window, enabled)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn with_launch_policy(mut app: App) -> App {
+    let over_fullscreen = app.path().app_config_dir().is_ok_and(|directory| {
+        SettingsFile::load(directory.join("desktop.json"))
+            .saved
+            .macos_over_fullscreen
+    });
+    if over_fullscreen {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+    app
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 pub fn set_settings_focus(app: &AppHandle, focused: bool) {
     let desktop = app.state::<Desktop>();
@@ -374,6 +421,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let position = file.saved.position;
     #[cfg(target_os = "macos")]
     let macos_input_paused = file.saved.macos_input_paused;
+    #[cfg(target_os = "macos")]
+    let macos_over_fullscreen = file.saved.macos_over_fullscreen;
     app.manage(Desktop {
         file: Mutex::new(file),
         base_size: LogicalSize::new(config.width, config.height),
@@ -454,6 +503,10 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(target_os = "macos")]
         let builder = builder.visible_on_all_workspaces(true);
         builder.build()?;
+    }
+    #[cfg(target_os = "macos")]
+    if macos_over_fullscreen {
+        set_over_fullscreen(app.handle(), true)?;
     }
     #[cfg(target_os = "macos")]
     crate::dock_menu::install(app.handle());

@@ -18,6 +18,7 @@ const gameModeDialog = document.querySelector<HTMLDialogElement>('#game-mode-dia
 const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
+const macosOverFullscreen = document.querySelector<HTMLDivElement>('#macos-over-fullscreen')!;
 const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: string }> = {
   running: { action: '暂停', detail: '桌宠可在后台响应键鼠。' },
   paused: { action: '恢复', detail: '全局键鼠同步已暂停。' },
@@ -39,15 +40,16 @@ function displayPercentage(input: HTMLInputElement, output: HTMLOutputElement): 
   input.setAttribute('aria-valuetext', label);
 }
 
-function displayPreferences(preferences: PetPreferences, autostart: boolean): void {
+function displayPreferences(preferences: PetPreferences, autostart: boolean, overFullscreen?: boolean): void {
   for (const { kind, input, output } of ranges) {
     input.value = String(preferences[kind]);
     displayPercentage(input, output);
   }
   deviceDirection.value = String(preferences.devicesFacePet);
+  macosOverFullscreen.hidden = overFullscreen === undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
-    if (input.name === 'autostart') {
-      input.checked = autostart;
+    if (input.name === 'autostart' || input.name === 'overFullscreen') {
+      input.checked = (input.name === 'autostart' ? autostart : overFullscreen) === true;
       continue;
     }
     const value = preferences[input.name as keyof PetPreferences];
@@ -67,9 +69,9 @@ async function loadSettings(): Promise<void> {
     return;
   }
   try {
-    const { preferences, autostart, gameMode: gameModeEnabled, macosInput } =
+    const { preferences, autostart, gameMode: gameModeEnabled, macosInput, overFullscreen } =
       await tauri.core.invoke<PetSettings>('get_pet_settings');
-    displayPreferences(preferences, autostart);
+    displayPreferences(preferences, autostart, overFullscreen);
     displayMacosInput(macosInput);
     gameMode.hidden = gameModeEnabled === undefined;
     gameModeAction.hidden = gameModeEnabled === true;
@@ -159,7 +161,8 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
     case 'keyProjection':
       return { kind: 'keyProjection', value: input.checked };
     case 'autostart':
-      return { kind: 'autostart', value: input.checked };
+    case 'overFullscreen':
+      return { kind: input.name, value: input.checked };
   }
 }
 

@@ -18,7 +18,7 @@ export type PreferenceChange =
   | {
       [Name in keyof PetPreferences]: { kind: Name; value: PetPreferences[Name] };
     }[keyof PetPreferences]
-  | { kind: 'autostart'; value: boolean };
+  | { kind: 'autostart' | 'overFullscreen'; value: boolean };
 
 export interface PetSettings {
   preferences: PetPreferences;
@@ -26,6 +26,7 @@ export interface PetSettings {
   autostart: boolean;
   gameMode?: boolean;
   macosInput?: MacosInputStatus;
+  overFullscreen?: boolean;
 }
 
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
