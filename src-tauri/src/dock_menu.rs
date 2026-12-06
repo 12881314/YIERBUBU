@@ -26,6 +26,11 @@ fn apply(action: MenuAction) {
 }
 
 #[no_mangle]
+extern "C" fn pet_dock_settings() {
+    apply(MenuAction::Settings);
+}
+
+#[no_mangle]
 extern "C" fn pet_dock_show() {
     apply(MenuAction::Show);
 }
@@ -33,4 +38,9 @@ extern "C" fn pet_dock_show() {
 #[no_mangle]
 extern "C" fn pet_dock_disable_pass_through() {
     apply(MenuAction::DisablePassThrough);
+}
+
+#[no_mangle]
+extern "C" fn pet_dock_reset() {
+    apply(MenuAction::Reset);
 }

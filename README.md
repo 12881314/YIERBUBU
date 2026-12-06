@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Version-v0.1.0-f28ba6?style=flat-square" alt="Version v0.1.0" />
     <img src="https://img.shields.io/badge/Tauri-v2%20%2B%20Rust-c98660?style=flat-square&logo=tauri&logoColor=fff" alt="Tauri v2 + Rust" />
     <img src="https://img.shields.io/badge/Frontend-TypeScript%20%2B%20Canvas%202D-583a2e?style=flat-square&logo=typescript&logoColor=fff" alt="TypeScript + Canvas 2D" />
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Web%20%E9%A2%84%E8%A7%88-818cf8?style=flat-square" alt="Platform Windows & Web" />
+    <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%2010%2F11%20%7C%20Web%20%E9%A2%84%E8%A7%88-818cf8?style=flat-square" alt="Platform macOS, Windows & Web" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" alt="MIT License" /></a>
   </p>
 
@@ -111,9 +111,9 @@
 | **轻点桌宠键帽** | 直接触发对应键帽敲击与按键投影 |
 | **全局敲键盘 / 移鼠标 / 滚轮** | 后台应用正常接收输入，桌宠实时同步敲键、握鼠与唤醒待机 |
 | **右键点击角色（Windows / macOS）** | 打开快捷菜单，可进入设置、隐藏桌宠、暂停键鼠响应、开启鼠标穿透、重置位置或退出 |
-| **右键点击 macOS 程序坞中的桌宠图标** | 显示已隐藏的桌宠，或关闭鼠标穿透以恢复点击 |
+| **右键点击 macOS 程序坞中的桌宠图标** | 打开设置、显示已隐藏的桌宠、关闭鼠标穿透或重置位置 |
 | **桌宠已隐藏或开启穿透时点按 macOS 程序坞图标** | 重新显示桌宠并恢复鼠标点击 |
-| **右键点击系统托盘图标** | 呼出 Windows 托盘快捷菜单（显示/隐藏、暂停、穿透、重置、退出） |
+| **右键点击 Windows 托盘图标 / 点击 macOS 菜单栏图标** | 呼出托盘快捷菜单（设置、显示/隐藏、暂停、穿透、重置、退出） |
 
 ### 生态待机时间轴
 
@@ -142,7 +142,7 @@
       </ul>
     </td>
     <td width="50%" valign="top">
-      <strong>📌 Windows 系统托盘菜单（右键一二头像）</strong>
+      <strong>📌 系统托盘 / macOS 菜单栏菜单（一二头像）</strong>
       <ul>
         <li><strong>设置</strong>：快速唤起独立设置窗口</li>
         <li><strong>隐藏 / 显示桌宠</strong>：随时收起或恢复桌宠画面</li>
@@ -155,13 +155,13 @@
 </table>
 
 > [!NOTE]
-> **本地隐私与配置持久化**：其他窗口获得焦点时，所有键盘与鼠标输入仍由前台应用正常接收，桌宠仅在本机内存中使用动作事件驱动画面动画，不记录也不上传任何输入内容。所有偏好设置与窗口坐标自动保存在 `%APPDATA%\local.yierbubu.app\desktop.json`。
+> **本地隐私与配置持久化**：其他窗口获得焦点时，所有键盘与鼠标输入仍由前台应用正常接收，桌宠仅在本机内存中使用动作事件驱动画面动画，不记录也不上传任何输入内容。所有偏好设置与窗口坐标自动保存在 Windows `%APPDATA%\local.yierbubu.app\desktop.json` 或 macOS `~/Library/Application Support/local.yierbubu.desktop/desktop.json`。
 
 ---
 
 <a id="quickstart"></a>
 
-## 🛠️ 本地运行与 Windows 打包安装
+## 🛠️ 本地运行与打包安装
 
 前置环境：**Node.js 18+**、**Rust (`cargo`)**（仅桌面端构建需要；纯浏览器预览只需 Node.js）。
 
@@ -175,6 +175,28 @@ npm run tauri:dev
 # 或：仅在浏览器中快速预览（与桌面开发模式共用 1420 端口）
 npm run dev
 ```
+
+### 打包 macOS 应用与 DMG 安装镜像
+
+在 macOS 上执行：
+
+```bash
+npm run tauri:build
+```
+
+构建完成后，会在以下路径生成 macOS 应用包与 DMG 安装镜像：
+
+```text
+src-tauri/target/release/bundle/macos/YIERBUBU.app
+src-tauri/target/release/bundle/dmg/YIERBUBU_<版本>_<架构>.dmg
+```
+
+其中 `<架构>` 在 Apple Silicon 上为 `aarch64`，在 Intel Mac 上为 `x64`。
+
+- 将 `YIERBUBU.app` 拖入「应用程序」文件夹即可使用。
+- 首次开启后台全局键鼠同步时，请从菜单栏或右键桌宠打开「设置…」，在「全局键鼠同步」中点击「请求授权」，并在系统设置的 **隐私与安全性 → 输入监控** 中允许 `YIERBUBU`（如系统提示请重新打开应用）。
+- 本地构建使用临时（ad-hoc）签名且未经 Apple 公证，适合在本机使用；直接分发给其他 Mac 会被 Gatekeeper 拦截。
+- 临时签名下，每次重新构建或升级后「输入监控」授权都会失效：请在系统设置中移除旧的 `YIERBUBU` 条目后重新授权，或执行 `tccutil reset ListenEvent local.yierbubu.desktop`。
 
 ### 打包 Windows 标准安装程序
 
