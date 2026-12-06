@@ -18,6 +18,8 @@ import { seatedReferenceReady } from './chairLimbs';
 import { drawStretchFrame, stretchFramesReady } from './stretch';
 import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
 import { whistleDurationMs, whistleFramesReady } from './whistle';
+import { drawMakeupFrame, makeupFramesReady } from './makeup';
+import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 
@@ -87,6 +89,7 @@ const shortIdleActions = {
   boba: { durationMs: bobaDurationMs, weight: 2 },
   stretch: { durationMs: stretchDurationMs, weight: 2, ready: () => stretchFramesReady() && seatedReferenceReady() },
   whistle: { durationMs: whistleDurationMs, weight: 1, ready: whistleFramesReady },
+  makeup: { durationMs: makeupDurationMs, weight: 2, ready: (character: Character) => character === '一二' && makeupFramesReady() },
 };
 type ShortIdleKind = keyof typeof shortIdleActions;
 const shortIdleKinds = Object.keys(shortIdleActions) as ShortIdleKind[];
@@ -95,10 +98,10 @@ function isShortIdle(kind: IdleKind): kind is ShortIdleKind {
   return Object.hasOwn(shortIdleActions, kind);
 }
 
-function pickShortIdle(): ShortIdleKind {
+function pickShortIdle(character: Character): ShortIdleKind {
   const available = shortIdleKinds.filter(kind => {
     const action = shortIdleActions[kind];
-    return !('ready' in action) || action.ready();
+    return !('ready' in action) || action.ready(character);
   });
   let draw = Math.random() * available.reduce((total, kind) => total + shortIdleActions[kind].weight, 0);
   for (const kind of available) {
@@ -123,6 +126,7 @@ const idleDescriptions: Record<IdleKind, string> = {
   boba: '正在喝珍珠奶茶',
   stretch: '正在伸懒腰',
   whistle: '正在吹口哨',
+  makeup: '正在补妆',
   sleep: '正在打瞌睡',
 };
 
@@ -300,6 +304,11 @@ async function startBearScene(
     return { elapsedMs, amount: Math.min(1, elapsedMs / fishingEnterMs) * remaining };
   }
 
+  function isFishingVisible(fishing: FishingMotion | null): fishing is FishingMotion {
+    return fishing !== null && fishing.amount > 0 && fishingFramesReady()
+      && (reducedMotion.matches || seatedReferenceReady());
+  }
+
   function currentDeskIdleAt(now: number): DeskIdlePose | null {
     if (reducedMotion.matches) {
       if (idleExit?.kind === 'desk') idleExit = null;
@@ -395,6 +404,10 @@ async function startBearScene(
         return;
       }
       const elapsed = now - activeIdle.startedAt;
+      if (activeIdle.kind === 'makeup') {
+        armIdleTimer(now, makeupNextFrameIn(elapsed));
+        return;
+      }
       const enterMs = deskIdleEnterMs[activeIdle.kind];
       if (elapsed < enterMs) scheduleMotion();
       const wait = elapsed < enterMs ? enterMs - elapsed : deskIdleFrameMs;
@@ -446,6 +459,7 @@ async function startBearScene(
       }
       endEntrance(now);
     }
+    updateCharacterSwitch(now);
     const sweatMotion = sweat && {
       elapsedMs: reducedMotion.matches ? 750 : now - sweat.startedAt,
       opacity: reducedMotion.matches ? 1
@@ -458,8 +472,7 @@ async function startBearScene(
       deskIdle = currentDeskIdleAt(now);
       scheduleIdleTick(now);
     }
-    const amount = fishing && fishingFramesReady() && (reducedMotion.matches || seatedReferenceReady()) ? fishing.amount : 0;
-    updateCharacterSwitch(now, amount === 0 && !deskIdle);
+    const amount = isFishingVisible(fishing) ? fishing.amount : 0;
     const facing = gazeKey ? keyPosition(gazeKey, workstation.devicesFacePet).facing : 'left';
     if (characterSwitch) {
       headHitArea = null;
@@ -468,6 +481,10 @@ async function startBearScene(
       return;
     }
     fishingFrameVisible = amount >= fishingHandoff;
+    if (deskIdle?.kind === 'makeup') {
+      headHitArea = drawMakeupFrame(ctx, workstation, deskIdle.pose);
+      return;
+    }
     if (deskIdle?.kind === 'stretch') {
       const { artwork, chairMs } = deskIdle.pose;
       const chair = stretchChairMotion(chairMs);
@@ -523,12 +540,13 @@ async function startBearScene(
     updateSceneLabel();
   }
 
-  function updateCharacterSwitch(now: number, canStart: boolean): void {
+  function updateCharacterSwitch(now: number): void {
     if (!characterSwitch && selectedCharacter === character) return;
 
     const animateSwitch = !reducedMotion.matches && switchSpritesReady() && seatedReferenceReady();
     if (!animateSwitch) {
       characterSwitch = null;
+      idleExit = null;
       character = selectedCharacter;
       updateSceneLabel();
       status.textContent = `已选择${character}`;
@@ -542,7 +560,8 @@ async function startBearScene(
       status.textContent = `已选择${character}`;
     }
     // 快速切回时先完成当前交接，再按最后一次选择继续。
-    if (!characterSwitch && selectedCharacter !== character && canStart) {
+    if (!characterSwitch && selectedCharacter !== character && !currentDeskIdleAt(now)
+      && !isFishingVisible(fishingMotionAt(now))) {
       characterSwitch = { to: selectedCharacter, startedAt: now };
       updateSceneLabel();
       status.textContent = `正在切换到${selectedCharacter}`;
@@ -568,7 +587,7 @@ async function startBearScene(
         shortIdleAttemptedForAt = lastActivityAt;
         shortIdleDelayMs = randomShortIdleDelay();
         if (Math.random() < shortIdleTriggerChance) {
-          startIdle(pickShortIdle(), now);
+          startIdle(pickShortIdle(character), now);
         } else {
           scheduleIdleTick(now);
           return;

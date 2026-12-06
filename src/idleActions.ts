@@ -4,6 +4,7 @@ import {
 } from './drawUtils';
 import { stretchEnterMs, stretchExitPoseAt, stretchPoseAt, type StretchPose } from './stretchMotion';
 import { whistleEnterMs, whistleExitPoseAt, whistlePoseAt, type WhistlePose } from './whistle';
+import { makeupExitPoseAt, makeupPoseAt, type MakeupPose } from './makeupMotion';
 
 type DeskIdleKind = DeskIdlePose['kind'];
 export type IdleKind = 'fishing' | DeskIdleKind;
@@ -37,6 +38,7 @@ export const deskIdleEnterMs: Record<DeskIdleKind, number> = {
   boba: bobaEnterMs,
   stretch: stretchEnterMs,
   whistle: whistleEnterMs,
+  makeup: 0, // 补妆按图集的帧时间推进。
   sleep: sleepEnterMs,
 };
 
@@ -120,7 +122,9 @@ export type BearIdlePose =
   | { kind: 'whistle'; pose: WhistlePose }
   | { kind: 'sleep'; pose: SleepPose };
 
-export type DeskIdlePose = BearIdlePose | { kind: 'stretch'; pose: StretchPose };
+export type DeskIdlePose = BearIdlePose
+  | { kind: 'stretch'; pose: StretchPose }
+  | { kind: 'makeup'; pose: MakeupPose };
 
 const ink = '#48241c';
 const outlineWidth = 3.6;
@@ -703,6 +707,10 @@ export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, reducedMot
     const pose = whistlePoseAt(elapsedMs, reducedMotion);
     return pose ? { kind: 'whistle', pose } : null;
   }
+  if (kind === 'makeup') {
+    const pose = character === '一二' ? makeupPoseAt(elapsedMs, reducedMotion) : null;
+    return pose ? { kind: 'makeup', pose } : null;
+  }
   return { kind: 'sleep', pose: sleepPoseAt(elapsedMs, reducedMotion) };
 }
 
@@ -726,6 +734,10 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
   if (from.kind === 'whistle') {
     const pose = whistleExitPoseAt(from.pose, exitElapsedMs);
     return pose ? { kind: 'whistle', pose } : null;
+  }
+  if (from.kind === 'makeup') {
+    const pose = makeupExitPoseAt(from.pose, exitElapsedMs);
+    return pose ? { kind: 'makeup', pose } : null;
   }
   const pose = sleepExitPoseAt(exitElapsedMs, from.pose);
   return pose ? { kind: 'sleep', pose } : null;
