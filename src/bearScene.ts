@@ -50,6 +50,7 @@ interface SweatMotion {
 
 export interface HeadHitArea {
   path: Path2D;
+  cheek?: Path2D;
   transform: DOMMatrix;
 }
 
@@ -165,6 +166,13 @@ function headWithEars(outline: Path2D, leftEar: number, rightEar: number): Path2
 const frontHeadHitArea = headWithEars(bubuHead.outline, 69, 175);
 const sideHeadHitArea = headWithEars(sideHead.outline, 67, nearEarX);
 const bubuSideHitArea = headWithEars(bubuHead.outline, 66, nearEarX);
+function makeCheekHitArea(x: number, y: number): Path2D {
+  const path = new Path2D();
+  path.ellipse(x, y, 24, 23, -0.15, 0, Math.PI * 2);
+  return path;
+}
+const leftCheekHitArea = makeCheekHitArea(57, 124);
+const frontCheekHitArea = makeCheekHitArea(72, 129);
 
 const rubPaw = new Path2D(`
   M -34 -20 C -24 -18 -13 -14 -5 -13
@@ -266,7 +274,7 @@ function drawHead(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null,
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, bodyPaths: readonly Path2D[] | undefined, gather = 0, align = 0,
-  deskIdle?: BearIdlePose | null,
+  deskIdle?: BearIdlePose | null, gazeOffset?: Point,
 ): HeadRenderResult {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
@@ -323,9 +331,10 @@ function drawHead(
     : paths === sideHead ? sideHeadHitArea
     : paths === bubuHead ? bubuSideHitArea
     : headWithEars(outline, bubuLeftEarX, nearEarX);
-  const hitArea = { path: hitPath, transform: ctx.getTransform() };
   // 抬爪时按朝左的原帧排列耳朵、脸颊和视线。
   const mirrored = facing === 'right';
+  const cheekPath = mirrored ? undefined : centered ? frontCheekHitArea : leftCheekHitArea;
+  const hitArea: HeadHitArea = { path: hitPath, cheek: cheekPath, transform: ctx.getTransform() };
   const leftEarX = mirrored ? 57 : 85;
   const leftEarY = mirrored ? 50 : 35;
   const rightEarX = mix(centered ? 175 : nearEarX, mirrored ? 159 : 187, gather) + 2 * align;
@@ -345,7 +354,7 @@ function drawHead(
   ctx.clip(outline);
   ctx.fillStyle = colors[character].blush;
   const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : sleep ? sleep.sleepPose * 2.2 : 0;
-  const idleBlushX = phone ? phone.gazeX * 0.18 : 0;
+  const idleBlushX = (phone ? phone.gazeX * 0.18 : 0) + (gazeOffset?.x ?? 0) * 0.18;
   const bobaBlushIn = boba ? boba.suck * 1.4 : 0;
   const blushDrop = (lookingDown ? 2.5 : 0) + idleBlushDrop;
   const rubFaceY = rub.y * 0.045;
@@ -389,8 +398,8 @@ function drawHead(
     ctx.globalAlpha *= 1 - rub.amount;
     const baseGazeX = centered ? 11 : -2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn;
     const baseGazeY = 2.5 * dip + (lookingDown ? 6 : 0);
-    const gazeX = baseGazeX + (phone?.gazeX ?? 0);
-    const gazeY = baseGazeY + (phone?.gazeY ?? sleep?.gazeY ?? 0);
+    const gazeX = baseGazeX + (phone?.gazeX ?? 0) + (gazeOffset?.x ?? 0);
+    const gazeY = baseGazeY + (phone?.gazeY ?? sleep?.gazeY ?? 0) + (gazeOffset?.y ?? 0);
     ctx.translate(mix(gazeX, mirrored ? 20 : 4, gather) - 7 * align, mix(gazeY, -7, gather) - align);
     if (gather > 0) {
       ctx.translate(111, 109);
@@ -766,7 +775,7 @@ export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
-  characterOnly = false,
+  characterOnly = false, gazeOffset?: Point,
 ): HeadHitArea {
   const { mouse } = workstation;
   const seatBlend = chair?.seatBlend ?? 0;
@@ -935,7 +944,7 @@ export function drawBearScene(
     ctx.restore();
   }
   const head = drawHead(ctx, left, right, bothExtended, neckLift, character, headFacing, rub, sweat, bodyPaths,
-    chair?.swivel ?? 0, chair?.headAlign, deskIdle);
+    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset);
   ctx.restore();
   if (nosePick) {
     ctx.save();

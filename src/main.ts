@@ -21,6 +21,10 @@ import { whistleDurationMs, whistleFramesReady } from './whistle';
 import { drawMakeupFrame, makeupFramesReady } from './makeup';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
+import {
+  cheekPinchPoseAt, createCheekPinch, drawCheekPinchFrame, isCheekPinchActive, isCheekPinchHeld,
+  pinchFramesReady, releaseCheekPinch, resetCheekPinch, startCheekPinch,
+} from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 
@@ -241,7 +245,7 @@ async function startBearScene(
       console.error('读取桌宠设置失败', error);
     }
     canvas.tabIndex = 0;
-    canvas.title = '按住头部揉一揉，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
+    canvas.title = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
     canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       void core.invoke('open_pet_menu', { x: event.clientX, y: event.clientY }).catch((error: unknown) => {
@@ -265,8 +269,10 @@ async function startBearScene(
   const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
   const right: HandMotion = { ...left };
   const headRub: HeadRubMotion = { x: 0, y: 0, amount: 0 };
+  const cheekPinch = createCheekPinch();
   let headHitArea: HeadHitArea | null = null;
   let headRubGesture: HeadRubGesture | null = null;
+  let cheekPinchGesture: { pointerId: number } | null = null;
   let pendingKeyTap: PendingKeyTap | null = null;
   let pointer: MousePosition | null = null;
   let nativeMouse = false;
@@ -490,6 +496,12 @@ async function startBearScene(
       drawCharacterSwitch(ctx, now - characterSwitch.startedAt, character, characterSwitch.to, facing, workstation);
       return;
     }
+    const cheekPinchPose = cheekPinchPoseAt(cheekPinch, character, now, reducedMotion.matches);
+    if (cheekPinchPose && pinchFramesReady()) {
+      fishingFrameVisible = false;
+      headHitArea = drawCheekPinchFrame(ctx, workstation, character, cheekPinchPose);
+      return;
+    }
     fishingFrameVisible = amount >= fishingHandoff;
     if (deskIdle?.kind === 'makeup') {
       headHitArea = drawMakeupFrame(ctx, workstation, deskIdle.pose);
@@ -538,6 +550,7 @@ async function startBearScene(
     const label = exitStartedAt !== null ? `${character}正在蹬桌下班`
       : entranceStartedAt !== null ? `${character}正在从键盘后粗现`
       : characterSwitch ? `${character}正在交接给${characterSwitch.to}`
+      : isCheekPinchHeld(cheekPinch) ? `${character}正在被捏脸`
       : activeIdle === null ? `${character}坐在键盘和鼠标前` : `${character}${idleDescriptions[activeIdle.kind]}`;
     canvas.setAttribute('aria-label', label);
   }
@@ -635,6 +648,7 @@ async function startBearScene(
     endEntrance();
     wakeFromIdle();
     if (stopHeadRub()) scheduleMotion();
+    if (stopCheekPinch(true)) scheduleMotion();
     finishKeyTap(false);
     canvas.classList.remove('head-rub-hover');
     selectedCharacter = next;
@@ -727,7 +741,7 @@ async function startBearScene(
     const handsMoving = updateScene(seconds);
     const idleEntering = !document.hidden && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (keysMoving || handsMoving || isCheekPinchActive(cheekPinch) || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -747,7 +761,7 @@ async function startBearScene(
       if (motion.progress === 0) motions.delete(key);
     }
     updateScene(changeKeySeconds, true);
-    if (!reducedMotion.matches && (sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
+    if (!reducedMotion.matches && (isCheekPinchActive(cheekPinch) || sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
@@ -836,7 +850,7 @@ async function startBearScene(
   }
 
   function moveMouse(deltaX: number, deltaY: number): void {
-    if (headRubGesture) return;
+    if (headRubGesture || cheekPinchGesture) return;
     if (!keyForMousePaw(true)) {
       // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围。
       const dx = deltaX * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
@@ -855,6 +869,14 @@ async function startBearScene(
   window.addEventListener('pointermove', (event) => {
     if (event.pointerType !== 'mouse' || !inputEnabled) return;
     recordActivity();
+    if (cheekPinchGesture?.pointerId === event.pointerId) {
+      if ((event.buttons & 1) === 0) {
+        if (stopCheekPinch()) scheduleMotion();
+        return;
+      }
+      if (!canvas.hasPointerCapture(event.pointerId)) canvas.setPointerCapture(event.pointerId);
+      return;
+    }
     if (headRubGesture?.pointerId === event.pointerId) {
       if ((event.buttons & 1) === 0) {
         if (stopHeadRub()) scheduleMotion();
@@ -879,7 +901,10 @@ async function startBearScene(
       }
       return;
     }
-    if (!petWindow && event.target === canvas) canvas.classList.toggle('head-rub-hover', isOnHead(scenePoint(event)));
+    if (!petWindow && event.target === canvas) {
+      const hovered = scenePoint(event);
+      canvas.classList.toggle('head-rub-hover', isOnHead(hovered) || isOnCheek(hovered));
+    }
     if (nativeMouse) return;
     const next = { x: event.clientX, y: event.clientY };
     if (pointer && next.x === pointer.x && next.y === pointer.y) return;
@@ -903,13 +928,21 @@ async function startBearScene(
     };
   }
 
-  function isOnHead(point: MousePosition): boolean {
-    if (!headHitArea) return false;
+  function hitTestHead(path: Path2D | undefined, point: MousePosition): boolean {
+    if (!headHitArea || !path) return false;
     ctx.save();
     ctx.setTransform(headHitArea.transform);
-    const hit = ctx.isPointInPath(headHitArea.path, point.x * canvas.width / scene.width, point.y * canvas.height / scene.height);
+    const hit = ctx.isPointInPath(path, point.x * canvas.width / scene.width, point.y * canvas.height / scene.height);
     ctx.restore();
     return hit;
+  }
+
+  function isOnHead(point: MousePosition): boolean {
+    return hitTestHead(headHitArea?.path, point);
+  }
+
+  function isOnCheek(point: MousePosition): boolean {
+    return pinchFramesReady() && hitTestHead(headHitArea?.cheek, point);
   }
 
   function stopHeadRub(): boolean {
@@ -920,6 +953,26 @@ async function startBearScene(
     canvas.classList.remove('head-rubbing');
     status.textContent = '';
     return true;
+  }
+
+  function stopCheekPinch(immediate = false): boolean {
+    const hadGesture = cheekPinchGesture !== null;
+    if (cheekPinchGesture) {
+      const { pointerId } = cheekPinchGesture;
+      cheekPinchGesture = null;
+      if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+      canvas.classList.remove('head-rubbing');
+      if (status.textContent === `正在捏${character}的脸`) status.textContent = '';
+    }
+    if (immediate) {
+      const wasActive = isCheekPinchActive(cheekPinch);
+      resetCheekPinch(cheekPinch);
+      if (wasActive || hadGesture) updateSceneLabel();
+      return wasActive || hadGesture;
+    }
+    const released = releaseCheekPinch(cheekPinch, character, performance.now());
+    if (released || hadGesture) updateSceneLabel();
+    return released || hadGesture;
   }
 
   function movedPastTap(event: MouseEvent, start: MousePosition): boolean {
@@ -950,7 +1003,17 @@ async function startBearScene(
     const key = fishingFrameVisible || characterSwitch || entranceStartedAt !== null
       ? undefined : keyAtPoint(point.x, point.y, workstation.devicesFacePet);
     if (!key) {
-      if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
+      if (event.isPrimary && event.pointerType === 'mouse' && !activeIdle && !idleExit && isOnCheek(point)) {
+        canvas.setPointerCapture(event.pointerId);
+        cheekPinchGesture = { pointerId: event.pointerId };
+        startCheekPinch(cheekPinch, character, performance.now());
+        resetPointer();
+        canvas.classList.remove('head-rub-hover');
+        canvas.classList.add('head-rubbing');
+        status.textContent = `正在捏${character}的脸`;
+        updateSceneLabel();
+        scheduleMotion();
+      } else if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
         canvas.setPointerCapture(event.pointerId);
         headRubGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
         resetPointer();
@@ -969,6 +1032,7 @@ async function startBearScene(
     }
   });
   const endPointer = (event: PointerEvent) => {
+    if (cheekPinchGesture?.pointerId === event.pointerId && stopCheekPinch()) scheduleMotion();
     if (headRubGesture?.pointerId === event.pointerId && stopHeadRub()) scheduleMotion();
     if (pendingKeyTap?.pointerId === event.pointerId) {
       finishKeyTap(event.type === 'pointerup' && event.button === 0 && !movedPastTap(event, pendingKeyTap.start));
@@ -981,11 +1045,12 @@ async function startBearScene(
   window.addEventListener('pointerup', recordActivity);
   window.addEventListener('wheel', recordActivity, { passive: true });
   canvas.addEventListener('lostpointercapture', (event) => {
-    const isGesture = headRubGesture?.pointerId === event.pointerId || pendingKeyTap?.pointerId === event.pointerId;
+    const isGesture = cheekPinchGesture?.pointerId === event.pointerId || headRubGesture?.pointerId === event.pointerId || pendingKeyTap?.pointerId === event.pointerId;
     if (!isGesture || (event.buttons & 1) === 0) endPointer(event);
   });
   window.addEventListener('mouseup', (event) => {
     if (event.button !== 0) return;
+    if (stopCheekPinch()) scheduleMotion();
     if (stopHeadRub()) scheduleMotion();
     if (pendingKeyTap) finishKeyTap(!movedPastTap(event, pendingKeyTap.start));
   });
@@ -998,12 +1063,13 @@ async function startBearScene(
     lastKeyPressAt = -Infinity;
     clearSweat();
     if (cancelGestures) {
+      stopCheekPinch();
       stopHeadRub();
       finishKeyTap(false);
     }
     canvas.classList.remove('head-rub-hover');
     resetPointer();
-    if (headRubGesture) {
+    if (headRubGesture || isCheekPinchActive(cheekPinch)) {
       scheduleMotion();
     } else {
       if (activeIdle === null) status.textContent = '';
@@ -1057,6 +1123,7 @@ async function startBearScene(
       if (exitStartedAt !== null) return;
       endEntrance();
       wakeFromIdle();
+      stopCheekPinch(true);
       resetInput();
       projectionLayer.replaceChildren();
       exitStartedAt = performance.now();
@@ -1068,6 +1135,7 @@ async function startBearScene(
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       endEntrance();
+      stopCheekPinch(true);
       resetInput();
       projectionLayer.replaceChildren();
     }
