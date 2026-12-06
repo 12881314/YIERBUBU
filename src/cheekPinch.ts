@@ -34,6 +34,9 @@ const pivotX = 309;
 const pivotY = 308;
 const zeroRub = { x: 0, y: 0, amount: 0 };
 
+// 抵消原图第 4–5 帧整体向上窜起的位移，让拽脸时上半身稳稳留在转椅里。
+const frameSeatOffsetY = [0, -2, -3, 2, 11, 16] as const;
+
 const pinchHeadHitPath = new Path2D(
   'M 155 215 C 155 120 220 58 314 58 C 408 58 468 118 468 212 C 468 290 412 332 314 332 C 216 332 155 292 155 215 Z',
 );
@@ -54,11 +57,13 @@ export function pinchFramesReady(): boolean {
   return frames.complete && frames.naturalWidth > 0;
 }
 
-// 按鼠标拖动方向与距离实时映射捏脸帧，不动则稳停在当前姿态。
+// 按鼠标拖动方向与距离实时映射捏脸帧；从上方划向右侧时随拉力减弱平滑收脸并向右跟转。
 function frameForDrag(x: number, y: number): number {
+  // 鼠标从左上经过上方画弧转向右侧时（x 超过 -12 逐步向右），左侧拉扯张力平滑减弱，脸颊顺势收回。
+  const leftTension = clamp((36 - x) / 48, 0, 1);
   const outward = clamp(-x / 60, 0, 1);
-  const lift = clamp(-y / 56, 0, 1);
-  const pull = clamp(Math.hypot(Math.min(0, x), Math.min(0, y)) / 62, 0, 1);
+  const lift = clamp(-y / 56, 0, 1) * leftTension;
+  const pull = clamp(Math.hypot(Math.min(0, x), Math.min(0, y) * leftTension) / 62, 0, 1);
   if (pull < 0.14) return 0;
   if (lift < 0.22) return outward < 0.50 ? 1 : 2;
   if (lift < 0.44) return 3;
@@ -129,7 +134,7 @@ function drawSpritePose(
 ): void {
   const fit = spriteFit[character];
   const frame = clamp(Math.round(frameIndex), 0, frameCount - 1);
-  const baseY = fit.y + (frame === 0 ? fit.f0LiftY : 0);
+  const baseY = fit.y + (frame === 0 ? fit.f0LiftY : 0) + frameSeatOffsetY[frame];
   const drawSize = (tileSize / sourceScale) * fit.scale;
 
   ctx.save();
@@ -216,7 +221,7 @@ export function drawCheekPinchFrame(
   }
 
   const chairShift = amount * 1.6 - x * 0.04;
-  drawSceneChair(ctx, character, { camera: new DOMMatrix().translate(-chairShift, amount * 0.8 + y * 0.025) });
+  drawSceneChair(ctx, character, { camera: new DOMMatrix().translate(-chairShift, amount * 0.6 + clamp(y * 0.02, -1.5, 2)) });
 
   if (reducedMotion) {
     const frame = Math.hypot(x, y) > 8 ? frameForDrag(x, y) : staticReducedFrame;
@@ -225,10 +230,10 @@ export function drawCheekPinchFrame(
     return hitArea;
   }
 
-  // 叠加随鼠标位移的连续微偏移、倾角与软弹压扁，让揉脸手感和揉头一样跟手。
-  const dragDx = clamp(x * 0.14, -12, 10) * amount;
-  const dragDy = clamp(y * 0.12, -10, 10) * amount;
-  const dragRot = clamp((-y * 0.0011 - x * 0.0005) * amount, -0.08, 0.08);
+  // 叠加随鼠标位移的连续微偏移、同向倾角与软弹压扁：限制竖向抬升不离椅，向右画弧时顺势跟过去。
+  const dragDx = clamp(x * 0.15, -11, 13) * amount;
+  const dragDy = clamp(y * 0.055, -4, 5) * amount;
+  const dragRot = clamp((x * 0.0014 - y * 0.00045) * amount, -0.09, 0.11);
   const dragStretch = clamp(Math.hypot(x, y) / 78, 0, 1) * amount;
 
   if (amount >= 0.995) {
