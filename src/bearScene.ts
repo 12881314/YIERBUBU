@@ -8,8 +8,9 @@ import {
   drawShockSparks, drawSleepMouth, drawSleepTorsoAndLeftArm, drawTeaEye, drawTeaMouth, drawTeaMugAndArms, drawZzz,
   type BearIdlePose,
 } from './idleActions';
-import { clamp, mix, oval, smoothStep } from './drawUtils';
+import { clamp, clipAboveKeyboard, mix, oval, smoothStep } from './drawUtils';
 import { drawWhistleEye, drawWhistleMouth, drawWhistleNotes } from './whistle';
+import { drawNosePickEye, drawNosePickMouth, drawNosePickPaw } from './nosePick';
 
 export const scene = { width: 600, height: 500 };
 
@@ -294,6 +295,7 @@ function drawHead(
   const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const whistle = deskIdle?.kind === 'whistle' ? deskIdle.pose : null;
+  const nosePick = deskIdle?.kind === 'nosePick' && deskIdle.pose.expression > 0.003 ? deskIdle.pose : null;
   const idleDx = phone ? phone.hunch * 1.4 + phone.headExtraX : tea ? tea.headDx : boba ? boba.headDx : sleep ? sleep.headDx : 0;
   const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : boba ? boba.headDy
     : sleep ? sleep.headDy : whistle?.headRise ?? 0;
@@ -399,6 +401,9 @@ function drawHead(
     if (whistle) {
       drawWhistleEye(ctx, 84.5, centered ? 109 : 108.5, whistle);
       drawWhistleEye(ctx, 137.5, centered ? 109 : 109.5, whistle);
+    } else if (nosePick) {
+      drawNosePickEye(ctx, 84.5, 108.5, false, nosePick);
+      drawNosePickEye(ctx, 137.5, 109.5, true, nosePick);
     } else if (sleep && sleep.eyeOpen < 0.99) {
       drawMorphEye(ctx, 84.5, centered ? 109 : 108.5, sleep.eyeOpen);
       drawMorphEye(ctx, 137.5, centered ? 109 : 109.5, sleep.eyeOpen);
@@ -415,6 +420,8 @@ function drawHead(
     if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
     if (whistle) {
       drawWhistleMouth(ctx, smile, whistle);
+    } else if (nosePick) {
+      drawNosePickMouth(ctx, smile, nosePick.expression);
     } else if (sleep && sleep.sleepMouth > 0.01) {
       if (sleep.sleepMouth < 0.99) {
         ctx.save();
@@ -767,10 +774,12 @@ export function drawBearScene(
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
   const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
+  const nosePick = deskIdle?.kind === 'nosePick' ? deskIdle.pose : null;
   const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : sleep ? sleep.pawFold : 0;
   const pawFree = 1 - idleBusy;
   const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
-  const rightReach = smoothStep(rightMotion?.swing ?? 0) * pawFree;
+  // 抠鼻的爪子收回来时，画面右侧的爪子才逐渐接过按键。
+  const rightReach = smoothStep(rightMotion?.swing ?? 0) * pawFree * (1 - (nosePick?.lift ?? 0));
   const mouseReach = leftReach * (leftMotion?.mouseGrip ?? 0);
   const leftKeyReach = leftReach - mouseReach;
   const bothExtended = smoothStep(Math.min(leftKeyReach, rightReach) / 0.86);
@@ -928,6 +937,13 @@ export function drawBearScene(
   const head = drawHead(ctx, left, right, bothExtended, neckLift, character, headFacing, rub, sweat, bodyPaths,
     chair?.swivel ?? 0, chair?.headAlign, deskIdle);
   ctx.restore();
+  if (nosePick) {
+    ctx.save();
+    if (!characterOnly && workstationOpacity > 0) clipAboveKeyboard(ctx, -1);
+    applyBearStyle(ctx, bodyInScene.multiply(head.transform), character);
+    drawNosePickPaw(ctx, nosePick);
+    ctx.restore();
+  }
   if (footContact > 0) drawFishingFeet(ctx, character, footContact);
   if (chair && chair.scoop > 0) {
     drawScoopingFish(ctx, character, chair.scoop);

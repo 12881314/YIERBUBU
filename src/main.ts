@@ -20,6 +20,7 @@ import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
 import { whistleDurationMs, whistleFramesReady } from './whistle';
 import { drawMakeupFrame, makeupFramesReady } from './makeup';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
+import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 
@@ -89,7 +90,14 @@ const shortIdleActions = {
   boba: { durationMs: bobaDurationMs, weight: 2 },
   stretch: { durationMs: stretchDurationMs, weight: 2, ready: () => stretchFramesReady() && seatedReferenceReady() },
   whistle: { durationMs: whistleDurationMs, weight: 1, ready: whistleFramesReady },
-  makeup: { durationMs: makeupDurationMs, weight: 2, ready: (character: Character) => character === '一二' && makeupFramesReady() },
+  makeup: {
+    durationMs: makeupDurationMs, weight: 2, nextFrameIn: makeupNextFrameIn,
+    ready: (character: Character) => character === '一二' && makeupFramesReady(),
+  },
+  nosePick: {
+    durationMs: nosePickDurationMs, weight: 2, nextFrameIn: (elapsedMs: number) => nosePickNextFrameIn(elapsedMs, deskIdleFrameMs),
+    ready: (character: Character) => character === '布布',
+  },
 };
 type ShortIdleKind = keyof typeof shortIdleActions;
 const shortIdleKinds = Object.keys(shortIdleActions) as ShortIdleKind[];
@@ -127,6 +135,7 @@ const idleDescriptions: Record<IdleKind, string> = {
   stretch: '正在伸懒腰',
   whistle: '正在吹口哨',
   makeup: '正在补妆',
+  nosePick: '正在抠鼻屎',
   sleep: '正在打瞌睡',
 };
 
@@ -392,7 +401,9 @@ async function startBearScene(
     }
 
     if (isShortIdle(activeIdle.kind)) {
-      const remaining = activeIdle.startedAt + shortIdleActions[activeIdle.kind].durationMs - now;
+      const action = shortIdleActions[activeIdle.kind];
+      const elapsed = now - activeIdle.startedAt;
+      const remaining = action.durationMs - elapsed;
       if (remaining <= 0) {
         beginIdleExit(now);
         scheduleMotion();
@@ -403,9 +414,8 @@ async function startBearScene(
         armIdleTimer(now, remaining);
         return;
       }
-      const elapsed = now - activeIdle.startedAt;
-      if (activeIdle.kind === 'makeup') {
-        armIdleTimer(now, makeupNextFrameIn(elapsed));
+      if ('nextFrameIn' in action) {
+        armIdleTimer(now, action.nextFrameIn(elapsed));
         return;
       }
       const enterMs = deskIdleEnterMs[activeIdle.kind];

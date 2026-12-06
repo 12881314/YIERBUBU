@@ -5,6 +5,7 @@ import {
 import { stretchEnterMs, stretchExitPoseAt, stretchPoseAt, type StretchPose } from './stretchMotion';
 import { whistleEnterMs, whistleExitPoseAt, whistlePoseAt, type WhistlePose } from './whistle';
 import { makeupExitPoseAt, makeupPoseAt, type MakeupPose } from './makeupMotion';
+import { nosePickExitPoseAt, nosePickPoseAt, type NosePickPose } from './nosePick';
 
 type DeskIdleKind = DeskIdlePose['kind'];
 export type IdleKind = 'fishing' | DeskIdleKind;
@@ -39,6 +40,7 @@ export const deskIdleEnterMs: Record<DeskIdleKind, number> = {
   stretch: stretchEnterMs,
   whistle: whistleEnterMs,
   makeup: 0, // 补妆按图集的帧时间推进。
+  nosePick: 0, // 抠鼻子由短待机定时器采样。
   sleep: sleepEnterMs,
 };
 
@@ -120,6 +122,7 @@ export type BearIdlePose =
   | { kind: 'tea'; pose: TeaPose }
   | { kind: 'boba'; pose: BobaPose }
   | { kind: 'whistle'; pose: WhistlePose }
+  | { kind: 'nosePick'; pose: NosePickPose }
   | { kind: 'sleep'; pose: SleepPose };
 
 export type DeskIdlePose = BearIdlePose
@@ -711,6 +714,10 @@ export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, reducedMot
     const pose = character === '一二' ? makeupPoseAt(elapsedMs, reducedMotion) : null;
     return pose ? { kind: 'makeup', pose } : null;
   }
+  if (kind === 'nosePick') {
+    const pose = character === '布布' ? nosePickPoseAt(elapsedMs, reducedMotion) : null;
+    return pose ? { kind: 'nosePick', pose } : null;
+  }
   return { kind: 'sleep', pose: sleepPoseAt(elapsedMs, reducedMotion) };
 }
 
@@ -738,6 +745,10 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
   if (from.kind === 'makeup') {
     const pose = makeupExitPoseAt(from.pose, exitElapsedMs);
     return pose ? { kind: 'makeup', pose } : null;
+  }
+  if (from.kind === 'nosePick') {
+    const pose = nosePickExitPoseAt(from.pose, exitElapsedMs);
+    return pose ? { kind: 'nosePick', pose } : null;
   }
   const pose = sleepExitPoseAt(exitElapsedMs, from.pose);
   return pose ? { kind: 'sleep', pose } : null;
