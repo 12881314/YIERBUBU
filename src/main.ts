@@ -21,10 +21,7 @@ import { whistleDurationMs, whistleFramesReady } from './whistle';
 import { drawMakeupFrame, makeupFramesReady } from './makeup';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
-import {
-  cheekPinchPoseAt, createCheekPinch, drawCheekPinchFrame, isCheekPinchActive, isCheekPinchHeld,
-  pinchFramesReady, releaseCheekPinch, resetCheekPinch, startCheekPinch,
-} from './cheekPinch';
+import { drawCheekPinchFrame, pinchFramesReady, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 
@@ -269,10 +266,10 @@ async function startBearScene(
   const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
   const right: HandMotion = { ...left };
   const headRub: HeadRubMotion = { x: 0, y: 0, amount: 0 };
-  const cheekPinch = createCheekPinch();
+  const cheekPinch: CheekPinchMotion = { x: 0, y: 0, amount: 0, returning: false };
   let headHitArea: HeadHitArea | null = null;
   let headRubGesture: HeadRubGesture | null = null;
-  let cheekPinchGesture: { pointerId: number } | null = null;
+  let cheekPinchGesture: HeadRubGesture | null = null;
   let pendingKeyTap: PendingKeyTap | null = null;
   let pointer: MousePosition | null = null;
   let nativeMouse = false;
@@ -496,10 +493,9 @@ async function startBearScene(
       drawCharacterSwitch(ctx, now - characterSwitch.startedAt, character, characterSwitch.to, facing, workstation);
       return;
     }
-    const cheekPinchPose = cheekPinchPoseAt(cheekPinch, character, now, reducedMotion.matches);
-    if (cheekPinchPose && pinchFramesReady()) {
+    if (cheekPinch.amount > 0 && pinchFramesReady()) {
       fishingFrameVisible = false;
-      headHitArea = drawCheekPinchFrame(ctx, workstation, character, cheekPinchPose);
+      headHitArea = drawCheekPinchFrame(ctx, workstation, character, cheekPinch, reducedMotion.matches);
       return;
     }
     fishingFrameVisible = amount >= fishingHandoff;
@@ -550,7 +546,7 @@ async function startBearScene(
     const label = exitStartedAt !== null ? `${character}正在蹬桌下班`
       : entranceStartedAt !== null ? `${character}正在从键盘后粗现`
       : characterSwitch ? `${character}正在交接给${characterSwitch.to}`
-      : isCheekPinchHeld(cheekPinch) ? `${character}正在被捏脸`
+      : cheekPinchGesture ? `${character}正在被捏脸`
       : activeIdle === null ? `${character}坐在键盘和鼠标前` : `${character}${idleDescriptions[activeIdle.kind]}`;
     canvas.setAttribute('aria-label', label);
   }
@@ -716,8 +712,21 @@ async function startBearScene(
     headRub.y = approach(headRub.y, rubY, rubBlend, 0.1);
     headRub.amount = approach(headRub.amount, rubAmount, rubBlend, 0.006);
     const headMoving = headRub.x !== rubX || headRub.y !== rubY || headRub.amount !== rubAmount;
+    const pinchX = cheekPinchGesture?.offset.x ?? 0;
+    const pinchY = cheekPinchGesture?.offset.y ?? 0;
+    const pinchAmount = cheekPinchGesture ? 1 : 0;
+    if (cheekPinchGesture) cheekPinch.returning = false;
+    const pinchDragBlend = immediate ? 1 : 1 - Math.exp(-(cheekPinchGesture ? 24 : 20) * seconds);
+    cheekPinch.x = approach(cheekPinch.x, pinchX, pinchDragBlend, 0.1);
+    cheekPinch.y = approach(cheekPinch.y, pinchY, pinchDragBlend, 0.1);
+    // 松手时先让脸颊顺着回弹落回第 0 帧，再平滑收回待机姿态。
+    const settledToRest = cheekPinchGesture !== null || Math.hypot(cheekPinch.x, cheekPinch.y) < 10;
+    const pinchAmountBlend = immediate ? 1 : 1 - Math.exp(-(cheekPinchGesture ? 14 : 13) * seconds);
+    if (settledToRest) cheekPinch.amount = approach(cheekPinch.amount, pinchAmount, pinchAmountBlend, 0.005);
+    if (cheekPinch.amount === 0) cheekPinch.returning = false;
+    const pinchMoving = cheekPinch.x !== pinchX || cheekPinch.y !== pinchY || cheekPinch.amount !== pinchAmount;
     render();
-    return leftMoving || rightMoving || mouseMoving || headMoving;
+    return leftMoving || rightMoving || mouseMoving || headMoving || pinchMoving;
   }
 
   function animate(time: number): void {
@@ -741,7 +750,7 @@ async function startBearScene(
     const handsMoving = updateScene(seconds);
     const idleEntering = !document.hidden && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (keysMoving || handsMoving || isCheekPinchActive(cheekPinch) || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -761,7 +770,7 @@ async function startBearScene(
       if (motion.progress === 0) motions.delete(key);
     }
     updateScene(changeKeySeconds, true);
-    if (!reducedMotion.matches && (isCheekPinchActive(cheekPinch) || sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
+    if (!reducedMotion.matches && (sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
@@ -875,6 +884,12 @@ async function startBearScene(
         return;
       }
       if (!canvas.hasPointerCapture(event.pointerId)) canvas.setPointerCapture(event.pointerId);
+      const point = scenePoint(event);
+      const dx = point.x - cheekPinchGesture.start.x;
+      const dy = point.y - cheekPinchGesture.start.y;
+      const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
+      cheekPinchGesture.offset = { x: dx / scale, y: dy / scale };
+      scheduleMotion();
       return;
     }
     if (headRubGesture?.pointerId === event.pointerId) {
@@ -965,14 +980,19 @@ async function startBearScene(
       if (status.textContent === `正在捏${character}的脸`) status.textContent = '';
     }
     if (immediate) {
-      const wasActive = isCheekPinchActive(cheekPinch);
-      resetCheekPinch(cheekPinch);
+      const wasActive = cheekPinch.amount > 0;
+      cheekPinch.x = 0;
+      cheekPinch.y = 0;
+      cheekPinch.amount = 0;
+      cheekPinch.returning = false;
       if (wasActive || hadGesture) updateSceneLabel();
       return wasActive || hadGesture;
     }
-    const released = releaseCheekPinch(cheekPinch, character, performance.now());
-    if (released || hadGesture) updateSceneLabel();
-    return released || hadGesture;
+    if (hadGesture) {
+      cheekPinch.returning = true;
+      updateSceneLabel();
+    }
+    return hadGesture;
   }
 
   function movedPastTap(event: MouseEvent, start: MousePosition): boolean {
@@ -1005,8 +1025,8 @@ async function startBearScene(
     if (!key) {
       if (event.isPrimary && event.pointerType === 'mouse' && !activeIdle && !idleExit && isOnCheek(point)) {
         canvas.setPointerCapture(event.pointerId);
-        cheekPinchGesture = { pointerId: event.pointerId };
-        startCheekPinch(cheekPinch, character, performance.now());
+        cheekPinchGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
+        cheekPinch.returning = false;
         resetPointer();
         canvas.classList.remove('head-rub-hover');
         canvas.classList.add('head-rubbing');
@@ -1069,7 +1089,7 @@ async function startBearScene(
     }
     canvas.classList.remove('head-rub-hover');
     resetPointer();
-    if (headRubGesture || isCheekPinchActive(cheekPinch)) {
+    if (headRubGesture || cheekPinchGesture || cheekPinch.amount > 0) {
       scheduleMotion();
     } else {
       if (activeIdle === null) status.textContent = '';

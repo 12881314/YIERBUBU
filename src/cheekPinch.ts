@@ -6,21 +6,15 @@ import { clamp, clipAboveKeyboard, easeOutBack, easeOutCubic, smoothStep } from 
 const frames = new Image();
 frames.src = new URL('./assets/pinch-frames.webp', import.meta.url).href;
 
-const tileSize = 240;
-const frameCount = 8;
-const enterMs = 240;
-const exitMs = 280;
-const rewindStepMs = 36;
+// 720×720（3× 高清重绘）图集，每角色 6 帧：0 轻捏 → 1–2 向左扯开 → 3–5 向上提起。
+const tileSize = 720;
+const sourceScale = 3;
+const frameCount = 6;
 const handoffStart = 0.48;
 const handoffSpan = 0.08;
 const staticReducedFrame = 4;
 
-const frameMs: Record<Character, number> = {
-  一二: 80,
-  布布: 95,
-};
-
-// 按一二本体头身尺寸（302×251）统一标定；683/687 第 1–7 帧头身坐标完全一致，仅布布第 0 帧偏低需微抬齐平。
+// 按一二本体头身尺寸（302×251）统一标定；布布第 0 帧偏低需微抬齐平。
 const spriteFit: Record<Character, {
   scale: number;
   x: number;
@@ -49,129 +43,26 @@ const pinchCheekHitPath = (() => {
   return path;
 })();
 
-export interface CheekPinchPose {
-  transition: number;
-  frame: number;
+export interface CheekPinchMotion {
+  x: number;
+  y: number;
+  amount: number;
   returning: boolean;
-}
-
-type PinchPhase =
-  | { kind: 'idle' }
-  | { kind: 'entering'; startedAt: number; from: number }
-  | { kind: 'pinching'; loopStartedAt: number }
-  | { kind: 'rewinding'; startedAt: number; startFrame: number; direction: -1 | 1; steps: number }
-  | { kind: 'exiting'; startedAt: number; from: number };
-
-export interface CheekPinchController {
-  phase: PinchPhase;
-}
-
-export function createCheekPinch(): CheekPinchController {
-  return { phase: { kind: 'idle' } };
 }
 
 export function pinchFramesReady(): boolean {
   return frames.complete && frames.naturalWidth > 0;
 }
 
-export function isCheekPinchActive(controller: CheekPinchController): boolean {
-  return controller.phase.kind !== 'idle';
-}
-
-export function isCheekPinchHeld(controller: CheekPinchController): boolean {
-  return controller.phase.kind === 'entering' || controller.phase.kind === 'pinching';
-}
-
-export function resetCheekPinch(controller: CheekPinchController): void {
-  controller.phase = { kind: 'idle' };
-}
-
-function stepPhase(
-  controller: CheekPinchController,
-  character: Character,
-  now: number,
-): CheekPinchPose | null {
-  const { phase } = controller;
-  if (phase.kind === 'idle') return null;
-
-  if (phase.kind === 'entering') {
-    const duration = Math.max(1, (1 - phase.from) * enterMs);
-    const transition = clamp(phase.from + ((now - phase.startedAt) / duration) * (1 - phase.from));
-    if (transition >= 1) {
-      controller.phase = { kind: 'pinching', loopStartedAt: now };
-      return { transition: 1, frame: 0, returning: false };
-    }
-    return { transition, frame: 0, returning: false };
-  }
-
-  if (phase.kind === 'pinching') {
-    const frame = Math.floor(Math.max(0, now - phase.loopStartedAt) / frameMs[character]) % frameCount;
-    return { transition: 1, frame, returning: false };
-  }
-
-  if (phase.kind === 'rewinding') {
-    const elapsed = Math.max(0, now - phase.startedAt);
-    const totalMs = phase.steps * rewindStepMs;
-    if (elapsed >= totalMs) {
-      controller.phase = { kind: 'exiting', startedAt: phase.startedAt + totalMs, from: 1 };
-      return stepPhase(controller, character, now);
-    }
-    const stepped = Math.floor(elapsed / rewindStepMs);
-    const frame = (phase.startFrame + phase.direction * stepped + frameCount) % frameCount;
-    return { transition: 1, frame, returning: true };
-  }
-
-  const duration = Math.max(1, phase.from * exitMs);
-  const transition = clamp(phase.from * (1 - (now - phase.startedAt) / duration));
-  if (transition <= 0.001) {
-    controller.phase = { kind: 'idle' };
-    return null;
-  }
-  return { transition, frame: 0, returning: true };
-}
-
-export function startCheekPinch(controller: CheekPinchController, character: Character, now: number): void {
-  if (isCheekPinchHeld(controller)) return;
-  const pose = stepPhase(controller, character, now);
-  if (controller.phase.kind === 'rewinding' && pose) {
-    controller.phase = { kind: 'pinching', loopStartedAt: now - pose.frame * frameMs[character] };
-    return;
-  }
-  controller.phase = { kind: 'entering', startedAt: now, from: pose?.transition ?? 0 };
-}
-
-export function releaseCheekPinch(controller: CheekPinchController, character: Character, now: number): boolean {
-  if (!isCheekPinchHeld(controller)) return false;
-  const pose = stepPhase(controller, character, now);
-  if (!pose) return true;
-  if (controller.phase.kind === 'entering' || pose.frame === 0) {
-    controller.phase = pose.transition <= 0.001
-      ? { kind: 'idle' }
-      : { kind: 'exiting', startedAt: now, from: pose.transition };
-    return true;
-  }
-  // 松手时沿最短路径快收回到第 0 帧，再平滑弹回待机姿态。
-  const direction: -1 | 1 = pose.frame <= 4 ? -1 : 1;
-  const steps = direction === -1 ? pose.frame : frameCount - pose.frame;
-  controller.phase = { kind: 'rewinding', startedAt: now, startFrame: pose.frame, direction, steps };
-  return true;
-}
-
-export function cheekPinchPoseAt(
-  controller: CheekPinchController,
-  character: Character,
-  now: number,
-  reducedMotion: boolean,
-): CheekPinchPose | null {
-  if (controller.phase.kind === 'idle') return null;
-  if (reducedMotion) {
-    if (isCheekPinchHeld(controller)) {
-      return { transition: 1, frame: staticReducedFrame, returning: false };
-    }
-    controller.phase = { kind: 'idle' };
-    return null;
-  }
-  return stepPhase(controller, character, now);
+// 按鼠标拖动方向与距离实时映射捏脸帧，不动则稳停在当前姿态。
+function frameForDrag(x: number, y: number): number {
+  const outward = clamp(-x / 60, 0, 1);
+  const lift = clamp(-y / 56, 0, 1);
+  const pull = clamp(Math.hypot(Math.min(0, x), Math.min(0, y)) / 62, 0, 1);
+  if (pull < 0.14) return 0;
+  if (lift < 0.22) return outward < 0.50 ? 1 : 2;
+  if (lift < 0.44) return 3;
+  return lift < 0.72 ? 4 : 5;
 }
 
 let tileLayer: CanvasRenderingContext2D | undefined;
@@ -207,7 +98,7 @@ function prepareTile(character: Character, frameIndex: number, pawOnly = false):
 
   // 淡出左缘截断的腕部，使其与揉头爪一样自然融入背景。
   ctx.globalCompositeOperation = 'destination-in';
-  const wristFade = ctx.createLinearGradient(0, 0, 15, 0);
+  const wristFade = ctx.createLinearGradient(0, 0, 15 * sourceScale, 0);
   wristFade.addColorStop(0, 'rgba(0, 0, 0, 0)');
   wristFade.addColorStop(0.45, 'rgba(0, 0, 0, 0.65)');
   wristFade.addColorStop(1, 'rgba(0, 0, 0, 1)');
@@ -215,7 +106,7 @@ function prepareTile(character: Character, frameIndex: number, pawOnly = false):
   ctx.fillRect(0, 0, tileSize, tileSize);
 
   if (pawOnly) {
-    const pawMask = ctx.createLinearGradient(50, 0, 57, 0);
+    const pawMask = ctx.createLinearGradient(50 * sourceScale, 0, 57 * sourceScale, 0);
     pawMask.addColorStop(0, 'rgba(0, 0, 0, 1)');
     pawMask.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = pawMask;
@@ -239,6 +130,7 @@ function drawSpritePose(
   const fit = spriteFit[character];
   const frame = clamp(Math.round(frameIndex), 0, frameCount - 1);
   const baseY = fit.y + (frame === 0 ? fit.f0LiftY : 0);
+  const drawSize = (tileSize / sourceScale) * fit.scale;
 
   ctx.save();
   clipAboveKeyboard(ctx, 2);
@@ -246,7 +138,7 @@ function drawSpritePose(
   ctx.rotate(extraRotRad);
   ctx.scale(extraScaleX, extraScaleY);
   ctx.translate(-pivotX, -pivotY);
-  ctx.drawImage(prepareTile(character, frame), fit.x, baseY, tileSize * fit.scale, tileSize * fit.scale);
+  ctx.drawImage(prepareTile(character, frame), fit.x, baseY, drawSize, drawSize);
   ctx.restore();
 }
 
@@ -285,6 +177,7 @@ function drawIncomingPaw(
   const fit = spriteFit[character];
   const pawEase = easeOutCubic(pawSlide);
   const pawBaseY = fit.y + fit.f0LiftY;
+  const drawSize = (tileSize / sourceScale) * fit.scale;
   const remain = 1 - motion;
 
   ctx.save();
@@ -297,8 +190,8 @@ function drawIncomingPaw(
     prepareTile(character, 0, true),
     fit.x - 24 * (1 - pawEase),
     pawBaseY + 2 * (1 - pawEase),
-    tileSize * fit.scale,
-    tileSize * fit.scale,
+    drawSize,
+    drawSize,
   );
   ctx.restore();
 }
@@ -307,9 +200,10 @@ export function drawCheekPinchFrame(
   ctx: CanvasRenderingContext2D,
   workstation: Workstation,
   character: Character,
-  pose: CheekPinchPose,
+  pinch: CheekPinchMotion,
+  reducedMotion = false,
 ): HeadHitArea {
-  const { transition, frame, returning } = pose;
+  const { x, y, amount, returning } = pinch;
   const fit = spriteFit[character];
   const hitArea: HeadHitArea = {
     path: pinchHeadHitPath,
@@ -317,34 +211,59 @@ export function drawCheekPinchFrame(
     transform: ctx.getTransform(),
   };
 
-  if (transition <= 0.001) {
+  if (amount <= 0.001) {
     return drawBearScene(ctx, null, null, workstation, character, 'left', zeroRub, null);
   }
 
-  const chairShift = transition * 1.6;
-  drawSceneChair(ctx, character, { camera: new DOMMatrix().translate(-chairShift, chairShift * 0.5) });
+  const chairShift = amount * 1.6 - x * 0.04;
+  drawSceneChair(ctx, character, { camera: new DOMMatrix().translate(-chairShift, amount * 0.8 + y * 0.025) });
 
-  if (transition >= 0.999) {
+  if (reducedMotion) {
+    const frame = Math.hypot(x, y) > 8 ? frameForDrag(x, y) : staticReducedFrame;
     drawSpritePose(ctx, character, frame);
     drawWorkstation(ctx, workstation, character);
     return hitArea;
   }
 
-  const p = clamp(transition);
+  // 叠加随鼠标位移的连续微偏移、倾角与软弹压扁，让揉脸手感和揉头一样跟手。
+  const dragDx = clamp(x * 0.14, -12, 10) * amount;
+  const dragDy = clamp(y * 0.12, -10, 10) * amount;
+  const dragRot = clamp((-y * 0.0011 - x * 0.0005) * amount, -0.08, 0.08);
+  const dragStretch = clamp(Math.hypot(x, y) / 78, 0, 1) * amount;
+
+  if (amount >= 0.995) {
+    const frame = frameForDrag(x, y);
+    drawSpritePose(
+      ctx, character, frame,
+      dragRot, dragDx, dragDy,
+      1 + 0.022 * dragStretch, 1 - 0.018 * dragStretch,
+    );
+    drawWorkstation(ctx, workstation, character);
+    return hitArea;
+  }
+
+  const p = clamp(amount);
   const motion = returning ? 1 - easeOutBack(1 - p, 1.35) : easeOutCubic(p);
   const handoff = smoothStep((p - handoffStart) / handoffSpan);
   const gazeProgress = smoothStep(p / handoffStart);
   const pawSlide = clamp(p / handoffStart);
   const squeeze = Math.sin(Math.PI * p);
-  const scaleX = 1 + 0.018 * squeeze;
-  const scaleY = 1 - 0.018 * squeeze;
+  const scaleX = 1 + 0.018 * squeeze + 0.022 * dragStretch;
+  const scaleY = 1 - 0.018 * squeeze - 0.018 * dragStretch;
+  const frame = frameForDrag(x, y);
 
   if (handoff === 0) {
     drawTiltedBear(ctx, workstation, character, motion, gazeProgress, scaleX, scaleY);
     drawIncomingPaw(ctx, character, motion, pawSlide, 1);
   } else if (handoff === 1) {
     const remain = 1 - motion;
-    drawSpritePose(ctx, character, frame, -fit.tiltRad * remain, -fit.dx * remain, -fit.dy * remain, scaleX, scaleY);
+    drawSpritePose(
+      ctx, character, frame,
+      -fit.tiltRad * remain + dragRot,
+      -fit.dx * remain + dragDx,
+      -fit.dy * remain + dragDy,
+      scaleX, scaleY,
+    );
   } else {
     const pixelWidth = ctx.canvas.width;
     const pixelHeight = ctx.canvas.height;
@@ -362,7 +281,13 @@ export function drawCheekPinchFrame(
     layerB.setTransform(dprX, 0, 0, dprY, 0, 0);
     layerB.clearRect(0, 0, scene.width, scene.height);
     const remain = 1 - motion;
-    drawSpritePose(layerB, character, frame, -fit.tiltRad * remain, -fit.dx * remain, -fit.dy * remain, scaleX, scaleY);
+    drawSpritePose(
+      layerB, character, frame,
+      -fit.tiltRad * remain + dragRot,
+      -fit.dx * remain + dragDx,
+      -fit.dy * remain + dragDy,
+      scaleX, scaleY,
+    );
 
     blendLayer.setTransform(1, 0, 0, 1, 0, 0);
     blendLayer.clearRect(0, 0, pixelWidth, pixelHeight);
