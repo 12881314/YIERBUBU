@@ -19,7 +19,7 @@ import { whistleDurationMs } from './whistle';
 import { drawMakeupFrame, makeupFramesReady } from './makeup';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
-import { drawCheekPinchFrame, pinchFramesReady, type CheekPinchMotion } from './cheekPinch';
+import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 
@@ -490,7 +490,7 @@ async function startBearScene(
       drawCharacterSwitch(ctx, now - characterSwitch.startedAt, character, characterSwitch.to, facing, workstation);
       return;
     }
-    if (cheekPinch.amount > 0 && pinchFramesReady()) {
+    if (cheekPinch.amount > 0) {
       fishingFrameVisible = false;
       headHitArea = drawCheekPinchFrame(ctx, workstation, character, cheekPinch, reducedMotion.matches);
       return;
@@ -954,7 +954,7 @@ async function startBearScene(
   }
 
   function isOnCheek(point: MousePosition): boolean {
-    return pinchFramesReady() && hitTestHead(headHitArea?.cheek, point);
+    return hitTestHead(headHitArea?.cheek, point);
   }
 
   function stopHeadRub(): boolean {
