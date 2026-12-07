@@ -2,7 +2,7 @@ import './style.css';
 import { keyAtPoint, keyForCode, keyPoint, keyPosition, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
 import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
-import { drawFishingFrame, fishingEntryFrame, fishingFrameMs, fishingFramesReady } from './fishing';
+import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from './fishing';
 import { fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
 import { smoothStep } from './drawUtils';
 import {
@@ -13,11 +13,9 @@ import {
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { drawEntrance, entranceMs } from './entrance';
 import { drawExit, exitMs, redrawWhenExitLoads } from './exit';
-import { redrawWhenChairLoads } from './swivelChair';
-import { seatedReferenceReady } from './chairLimbs';
 import { drawStretchFrame, stretchFramesReady } from './stretch';
 import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
-import { whistleDurationMs, whistleFramesReady } from './whistle';
+import { whistleDurationMs } from './whistle';
 import { drawMakeupFrame, makeupFramesReady } from './makeup';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
@@ -89,8 +87,8 @@ type LongIdleKind = 'fishing' | 'phone';
 const shortIdleActions = {
   tea: { durationMs: teaDurationMs, weight: 2 },
   boba: { durationMs: bobaDurationMs, weight: 2 },
-  stretch: { durationMs: stretchDurationMs, weight: 2, ready: () => stretchFramesReady() && seatedReferenceReady() },
-  whistle: { durationMs: whistleDurationMs, weight: 1, ready: whistleFramesReady },
+  stretch: { durationMs: stretchDurationMs, weight: 2, ready: stretchFramesReady },
+  whistle: { durationMs: whistleDurationMs, weight: 1 },
   makeup: {
     durationMs: makeupDurationMs, weight: 2, nextFrameIn: makeupNextFrameIn,
     ready: (character: Character) => character === '一二' && makeupFramesReady(),
@@ -317,8 +315,7 @@ async function startBearScene(
   }
 
   function isFishingVisible(fishing: FishingMotion | null): fishing is FishingMotion {
-    return fishing !== null && fishing.amount > 0 && fishingFramesReady()
-      && (reducedMotion.matches || seatedReferenceReady());
+    return fishing !== null && fishing.amount > 0;
   }
 
   function currentDeskIdleAt(now: number): DeskIdlePose | null {
@@ -562,7 +559,7 @@ async function startBearScene(
   function updateCharacterSwitch(now: number): void {
     if (!characterSwitch && selectedCharacter === character) return;
 
-    const animateSwitch = !reducedMotion.matches && switchSpritesReady() && seatedReferenceReady();
+    const animateSwitch = !reducedMotion.matches && switchSpritesReady();
     if (!animateSwitch) {
       characterSwitch = null;
       idleExit = null;
@@ -1168,7 +1165,6 @@ async function startBearScene(
   });
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);
-  redrawWhenChairLoads(render);
   redrawWhenExitLoads(render);
   updateSceneLabel();
   resizeCanvas();
