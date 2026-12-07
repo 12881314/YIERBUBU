@@ -1,0 +1,99 @@
+name: Build macOS Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      build_target:
+        description: 'Build target: universal (Apple Silicon + Intel), aarch64 (Apple Silicon only), x64 (Intel only)'
+        type: choice
+        options:
+          - universal
+          - aarch64
+          - x64
+        default: universal
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: macOS ${{ github.event.inputs.build_target || 'universal' }}
+    runs-on: macos-15
+    env:
+      TARGET_INPUT: ${{ github.event.inputs.build_target || 'universal' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable with both Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+          key: ${{ github.event.inputs.build_target || 'universal' }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Resolve tauri target triple
+        id: resolve
+        shell: bash
+        run: |
+          case "$TARGET_INPUT" in
+            universal) echo "triple=universal-apple-darwin" >> "$GITHUB_OUTPUT" ;;
+            aarch64)   echo "triple=aarch64-apple-darwin"   >> "$GITHUB_OUTPUT" ;;
+            x64)       echo "triple=x86_64-apple-darwin"    >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unknown build_target: $TARGET_INPUT" >&2; exit 1 ;;
+          esac
+
+      - name: Build macOS bundle (app + dmg)
+        run: npm run tauri:build -- --target ${{ steps.resolve.outputs.triple }}
+
+      - name: Collect app, dmg and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="src-tauri/target/${{ steps.resolve.outputs.triple }}/release/bundle"
+          APP_DIR="$OUT/macos"
+          DMG_DIR="$OUT/dmg"
+
+          APP=$(find "$APP_DIR" -maxdepth 1 -name '*.app' | head -n 1)
+          DMG=$(find "$DMG_DIR" -maxdepth 1 -name '*.dmg' | head -n 1)
+          if [ -z "$APP" ]; then echo "No .app produced under $APP_DIR" >&2; exit 1; fi
+          if [ -z "$DMG" ]; then echo "No .dmg produced under $DMG_DIR" >&2; exit 1; fi
+
+          ASSET_NAME="YIERBUBU_${TARGET_INPUT}.dmg"
+          mkdir -p release-assets
+          cp "$DMG" "release-assets/$ASSET_NAME"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "release-assets/YIERBUBU_${TARGET_INPUT}.app.zip"
+          ( cd release-assets && shasum -a 256 ./* > SHA256SUMS.txt )
+          ls -lh release-assets
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yierbubu-macos-${{ github.event.inputs.build_target || 'universal' }}
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/*.dmg
+            release-assets/*.app.zip
+            release-assets/SHA256SUMS.txt
