@@ -1,0 +1,8 @@
+name: Runner Diag
+on:
+  workflow_dispatch:
+jobs:
+  ping-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ubuntu ok && uname -a
