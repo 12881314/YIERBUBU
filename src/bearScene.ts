@@ -846,7 +846,8 @@ export function drawBearScene(
     ctx.save();
     ctx.globalAlpha *= 1 - seatBlend;
     if (torsoDx !== 0 || torsoDy !== 0) ctx.translate(torsoDx, torsoDy);
-    const localBodies: Path2D[] | undefined = character === '布布' ? [] : undefined;
+    const localBodies: Path2D[] | undefined = character === '布布' || (character === '一二' && rub.amount > 0)
+      ? [] : undefined;
     if (sleep && sleep.pawFold > 0.005) {
       const torso = drawSleepTorsoAndLeftArm(ctx, sleep);
       localBodies?.push(torso);
@@ -891,6 +892,11 @@ export function drawBearScene(
   const collarVis = sleep ? 1 - smoothStep((sleep.sleepPose - 0.55) / 0.30) : 1;
   if (character === '一二' && collarVis > 0.01) {
     ctx.save();
+    if (rub.amount > 0 && bodyPaths) {
+      const collarClip = new Path2D();
+      for (const path of bodyPaths) collarClip.addPath(path);
+      ctx.clip(collarClip);
+    }
     ctx.globalAlpha *= collarVis;
     ctx.fillStyle = ink;
     const align = chair?.headAlign ?? 0;
