@@ -22,7 +22,6 @@ jobs:
   build-macos:
     name: macOS ${{ github.event.inputs.build_target || 'universal' }}
     runs-on: macos-latest
-    timeout-minutes: 60
     env:
       TARGET_INPUT: ${{ github.event.inputs.build_target || 'universal' }}
     steps:
