@@ -1,0 +1,7 @@
+name: Probe2
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: macos-latest
+    steps:
+      - run: echo probe2 ok && uname -m
