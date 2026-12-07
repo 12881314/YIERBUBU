@@ -16,7 +16,7 @@ import { drawExit, exitMs, redrawWhenExitLoads } from './exit';
 import { drawStretchFrame, stretchFramesReady } from './stretch';
 import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
 import { whistleDurationMs } from './whistle';
-import { drawMakeupFrame, makeupFramesReady } from './makeup';
+import { drawMakeupFrame } from './makeup';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
@@ -91,7 +91,7 @@ const shortIdleActions = {
   whistle: { durationMs: whistleDurationMs, weight: 1 },
   makeup: {
     durationMs: makeupDurationMs, weight: 2, nextFrameIn: makeupNextFrameIn,
-    ready: (character: Character) => character === '一二' && makeupFramesReady(),
+    ready: (character: Character) => character === '一二',
   },
   nosePick: {
     durationMs: nosePickDurationMs, weight: 2, nextFrameIn: (elapsedMs: number) => nosePickNextFrameIn(elapsedMs, deskIdleFrameMs),

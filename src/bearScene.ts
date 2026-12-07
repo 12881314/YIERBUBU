@@ -120,7 +120,7 @@ const bubuHeadSegments = [
   [155.5, 150.5, 138.75, 151.25, 122, 151.25],
   [105.25, 151.25, 88.5, 150.5, 78, 149],
 ];
-const sideHead = makeHeadPaths(sideHeadSegments);
+export const sideHead = makeHeadPaths(sideHeadSegments);
 export const bubuHead = makeHeadPaths(bubuHeadSegments);
 
 export function bubuHeadWhileRubbing(amount: number): HeadPaths {
