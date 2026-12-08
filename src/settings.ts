@@ -1,5 +1,5 @@
 import './settings.css';
-import { tauri, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
+import { tauri, type LinuxInputStatus, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
@@ -19,6 +19,12 @@ const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
 const macosOverFullscreen = document.querySelector<HTMLDivElement>('#macos-over-fullscreen')!;
+const linuxInputStatus = document.querySelector<HTMLParagraphElement>('#linux-input-status')!;
+const linuxInputLabels: Record<LinuxInputStatus, string> = {
+  running: 'X11 全局键鼠同步已就绪，可通过桌宠右键菜单暂停。',
+  wayland: '当前为 Wayland 会话，仅响应桌宠窗口内的键鼠。要在其他应用输入时同步动作，请注销后在登录界面选择「Ubuntu on Xorg」。窗口置顶和位置恢复也可能受 Wayland 限制。',
+  unavailable: '无法启动全局键鼠同步。请确认使用「Ubuntu on Xorg」会话，并已安装 libx11-6 和 libxi6，然后重新打开应用。',
+};
 const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: string }> = {
   running: { action: '暂停', detail: '桌宠可在后台响应键鼠。' },
   paused: { action: '恢复', detail: '全局键鼠同步已暂停。' },
@@ -69,13 +75,15 @@ async function loadSettings(): Promise<void> {
     return;
   }
   try {
-    const { preferences, autostart, gameMode: gameModeEnabled, macosInput, overFullscreen } =
+    const { preferences, autostart, gameMode: gameModeEnabled, macosInput, overFullscreen, linuxInput } =
       await tauri.core.invoke<PetSettings>('get_pet_settings');
     displayPreferences(preferences, autostart, overFullscreen);
     displayMacosInput(macosInput);
     gameMode.hidden = gameModeEnabled === undefined;
     gameModeAction.hidden = gameModeEnabled === true;
     gameModeActive.hidden = gameModeEnabled !== true;
+    linuxInputStatus.hidden = linuxInput === undefined;
+    linuxInputStatus.textContent = linuxInput === undefined ? '' : linuxInputLabels[linuxInput];
     fields.disabled = false;
   } catch (error) {
     showError('读取设置失败。', error);

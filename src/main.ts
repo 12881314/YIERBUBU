@@ -20,7 +20,9 @@ import { drawMakeupFrame } from './makeup';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
-import { showKeyProjection } from './keyProjection';
+import {
+  addCanvasKeyProjection, drawCanvasKeyProjections, showKeyProjection, type CanvasKeyProjection,
+} from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
 
 const contactProgress = 0.75;
@@ -215,7 +217,16 @@ async function startBearScene(
   const stage = canvas.closest<HTMLDivElement>('.scene-stage')!;
   const projectionControl = document.querySelector<HTMLInputElement>('#pet-key-projection')!;
   const projectionLayer = document.querySelector<HTMLDivElement>('#key-projections')!;
+  const canvasProjections: CanvasKeyProjection[] = [];
   let inputEnabled = true;
+  const displayContext = ctx;
+  let frameBuffer: HTMLCanvasElement | undefined;
+  let sceneOpacity = 100;
+  let nativeFrameEnabled = true;
+  let nativeFrameVisible = false;
+  let nativeFrameTimer: number | undefined;
+  let nativeFramePending = false;
+  let nativeFrameDirty = false;
   let projectionEnabled = projectionControl.checked;
   const depths = new Map<KeyPlacement, number>();
   const mouse = { ...mouseHome };
@@ -223,6 +234,8 @@ async function startBearScene(
   let character = syncCharacter();
 
   function setSceneOpacity(percentage: number): void {
+    sceneOpacity = percentage;
+    queueNativeFrame();
     const opacity = String(percentage / 100);
     if (stage.style.opacity !== opacity) stage.style.opacity = opacity;
   }
@@ -232,6 +245,15 @@ async function startBearScene(
     try {
       const settings = await core.invoke<PetSettings>('get_pet_settings');
       inputEnabled = settings.inputEnabled;
+      if (settings.linuxInput !== undefined && settings.linuxInput !== 'wayland') {
+        const buffer = document.createElement('canvas');
+        const drawingContext = buffer.getContext('2d');
+        if (drawingContext) {
+          frameBuffer = buffer;
+          ctx = drawingContext;
+          displayContext.globalCompositeOperation = 'copy';
+        }
+      }
       character = settings.preferences.character;
       projectionEnabled = settings.preferences.keyProjection;
       workstation.devicesFacePet = settings.preferences.devicesFacePet;
@@ -290,9 +312,17 @@ async function startBearScene(
   let idleTimerAt = Infinity;
   let fishingFrameVisible = false;
 
+  function clearKeyProjections(): void {
+    if (canvasProjections.length) {
+      canvasProjections.length = 0;
+      queueMicrotask(render);
+    }
+    projectionLayer.replaceChildren();
+  }
+
   function setProjectionEnabled(enabled: boolean): void {
     projectionEnabled = enabled;
-    if (!enabled) projectionLayer.replaceChildren();
+    if (!enabled) clearKeyProjections();
   }
 
   function fishingMotionAt(now: number): FishingMotion | null {
@@ -358,7 +388,7 @@ async function startBearScene(
   function startIdle(kind: IdleKind, now: number): void {
     activeIdle = { kind, startedAt: now };
     pendingSleep = false;
-    projectionLayer.replaceChildren();
+    clearKeyProjections();
     updateSceneLabel();
     status.textContent = `${character}${idleDescriptions[kind]}`;
   }
@@ -449,7 +479,61 @@ async function startBearScene(
   }
 
   function render(): void {
+    drawFrame();
+    if (frameBuffer) {
+      if (canvasProjections.length) {
+        ctx.save();
+        ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
+        drawCanvasKeyProjections(ctx, canvasProjections, performance.now(), reducedMotion.matches);
+        ctx.restore();
+      }
+      // Replace the entire visible bitmap, including transparent pixels.
+      displayContext.drawImage(frameBuffer, 0, 0);
+      queueNativeFrame();
+    }
+  }
+
+  function queueNativeFrame(): void {
+    if (!tauri || !frameBuffer || !nativeFrameEnabled) return;
+    nativeFrameDirty = true;
+    if (nativeFrameTimer !== undefined || nativeFramePending) return;
+
+    nativeFrameTimer = window.setTimeout(() => {
+      nativeFrameTimer = undefined;
+      void sendNativeFrame();
+    }, 1000 / 30);
+  }
+
+  async function sendNativeFrame(): Promise<void> {
+    if (!tauri || !frameBuffer || !nativeFrameDirty) return;
+    nativeFrameDirty = false;
+    nativeFramePending = true;
+    try {
+      const { width, height } = frameBuffer;
+      const rgba = ctx.getImageData(0, 0, width, height).data;
+      const packet = new Uint8Array(9 + rgba.length);
+      const header = new DataView(packet.buffer);
+      header.setUint32(0, width, true);
+      header.setUint32(4, height, true);
+      header.setUint8(8, sceneOpacity);
+      packet.set(rgba, 9);
+      await tauri.core.invoke('present_pet_frame', packet.buffer);
+      nativeFrameVisible = true;
+    } catch (error) {
+      nativeFrameEnabled = false;
+      console.error('呈现桌宠帧失败', error);
+      if (nativeFrameVisible) {
+        void tauri.core.invoke('present_pet_frame', new ArrayBuffer(0)).catch(console.error);
+      }
+    } finally {
+      nativeFramePending = false;
+      if (nativeFrameDirty) queueNativeFrame();
+    }
+  }
+
+  function drawFrame(): void {
     const now = performance.now();
+    if (frameBuffer) ctx.reset?.();
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
     if (exitStartedAt !== null) {
@@ -645,7 +729,7 @@ async function startBearScene(
     finishKeyTap(false);
     canvas.classList.remove('head-rub-hover');
     selectedCharacter = next;
-    projectionLayer.replaceChildren();
+    clearKeyProjections();
     render();
     if (characterSwitch) scheduleMotion();
   }
@@ -657,6 +741,12 @@ async function startBearScene(
     const height = Math.max(1, Math.round(box.height * scale));
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
+    if (frameBuffer) {
+      if (frameBuffer.width !== width) frameBuffer.width = width;
+      if (frameBuffer.height !== height) frameBuffer.height = height;
+      // Assigning canvas width or height resets the display context state.
+      displayContext.globalCompositeOperation = 'copy';
+    }
     render();
   }
 
@@ -728,6 +818,11 @@ async function startBearScene(
 
   function animate(time: number): void {
     frameId = null;
+    if (reducedMotion.matches) {
+      render();
+      if (canvasProjections.length) frameId = requestAnimationFrame(animate);
+      return;
+    }
     const seconds = previousTime === 0 ? 1 / 60 : Math.min((time - previousTime) / 1_000, 0.05);
     previousTime = time;
     let keysMoving = false;
@@ -747,7 +842,7 @@ async function startBearScene(
     const handsMoving = updateScene(seconds);
     const idleEntering = !document.hidden && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (canvasProjections.length || keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -767,6 +862,7 @@ async function startBearScene(
       if (motion.progress === 0) motions.delete(key);
     }
     updateScene(changeKeySeconds, true);
+    if (reducedMotion.matches && canvasProjections.length) frameId = requestAnimationFrame(animate);
     if (!reducedMotion.matches && (sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
   }
 
@@ -813,7 +909,11 @@ async function startBearScene(
     motions.delete(key);
     motions.set(key, motion);
     if (projectionEnabled && !fishingFrameVisible && !characterSwitch && entranceStartedAt === null) {
-      showKeyProjection(projectionLayer, key, character, workstation.devicesFacePet);
+      if (frameBuffer && nativeFrameEnabled) {
+        addCanvasKeyProjection(canvasProjections, key, character, workstation.devicesFacePet);
+      } else {
+        showKeyProjection(projectionLayer, key, character, workstation.devicesFacePet);
+      }
     }
     updateInput(motion);
   }
@@ -1100,14 +1200,14 @@ async function startBearScene(
       if (inputEnabled === payload) return;
       inputEnabled = payload;
       resetInput();
-      projectionLayer.replaceChildren();
+      clearKeyProjections();
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
       setSceneOpacity(payload.opacity);
       if (workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
         finishKeyTap(false);
-        projectionLayer.replaceChildren();
+        clearKeyProjections();
         if (left.target === 'mouse') left.from = null;
         else updateHand(left, null, 0);
         updateHand(right, null, 0);
@@ -1142,7 +1242,7 @@ async function startBearScene(
       wakeFromIdle();
       stopCheekPinch(true);
       resetInput();
-      projectionLayer.replaceChildren();
+      clearKeyProjections();
       exitStartedAt = performance.now();
       updateSceneLabel();
       scheduleMotion();
@@ -1154,12 +1254,12 @@ async function startBearScene(
       endEntrance();
       stopCheekPinch(true);
       resetInput();
-      projectionLayer.replaceChildren();
+      clearKeyProjections();
     }
     updateIdleScene();
   });
   reducedMotion.addEventListener('change', () => {
-    projectionLayer.replaceChildren();
+    clearKeyProjections();
     finishMotion();
     if (activeIdle !== null || pendingSleep) updateIdleScene();
   });

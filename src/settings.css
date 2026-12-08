@@ -185,6 +185,7 @@ h2 {
 }
 
 #macos-input-status,
+#linux-input-status,
 #game-mode-active,
 #game-mode-status {
   margin: 0 0 8px;
