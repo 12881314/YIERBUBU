@@ -57,7 +57,7 @@
     "security": {
       "capabilities": [{
         "identifier": "desktop-pet",
-        "windows": ["main"],
+        "windows": ["main", "pet-menu"],
         "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
       }]
     }

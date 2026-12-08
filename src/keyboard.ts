@@ -336,7 +336,9 @@ export function referenceKeyPoint(pressDepth: number): DOMPoint {
   });
 }
 
+const mainBlockUnits = 15;
 const normalLeftSplitU = [7.1, 7.0, 6.5, 6.75, 7.25, 10.0];
+const typingHomeCenterU = 6.75;
 
 function facingAt(screenX: number): Facing {
   if (screenX < keyboardCenterX - 65) return 'left';
@@ -421,8 +423,25 @@ export function keyForCode(code: string, layout: KeyboardLayout = defaultKeyboar
   return layouts[layout].keysByCode.get(code);
 }
 
+export function isMainTypingKey(key: KeyPlacement): boolean {
+  return key.normal.x + key.width / 2 < padding + mainBlockUnits * unitWidth;
+}
+
+export function typingShiftFor(layout: KeyboardLayout, devicesFacePet: boolean): number {
+  const { totalUnits, scale } = layoutSpecs[layout];
+  // 按双手基准键区中心（F/J 中点）相对整块键盘中心的偏移折算熊坐标系水平位移（0.5 场景缩放 × 0.5 跟进比例）。
+  const bearOffset = (totalUnits / 2 - typingHomeCenterU) * unitWidth * scale * 0.25;
+  return devicesFacePet ? bearOffset : -bearOffset;
+}
+
 export function keyPosition(key: KeyPlacement, devicesFacePet: boolean): KeyPosition {
   return devicesFacePet ? key.reversed : key.normal;
+}
+
+export function keyHand(key: KeyPlacement, devicesFacePet: boolean, expandedMousePaw: boolean): Hand {
+  // 鼠标未移动时，反向键鼠按常规双手打字分区镜像分配，扩大鼠标侧爪可按范围。
+  if (devicesFacePet && expandedMousePaw) return key.normal.hand === 'left' ? 'right' : 'left';
+  return keyPosition(key, devicesFacePet).hand;
 }
 
 export function keyAtPoint(

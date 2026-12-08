@@ -1,6 +1,6 @@
 import './style.css';
 import {
-  defaultKeyboardLayout, isKeyboardLayout, keyAtPoint, keyForCode, keyPoint, keyPosition,
+  defaultKeyboardLayout, isKeyboardLayout, isMainTypingKey, keyAtPoint, keyForCode, keyHand, keyPoint, keyPosition,
   type KeyboardLayout, type KeyPlacement,
 } from './keyboard';
 import { mouseGripPoint, mouseHomeFor, type MousePosition } from './mouse';
@@ -32,6 +32,7 @@ const contactProgress = 0.75;
 const minTapProgress = 0.94;
 const changeKeySeconds = 0.06;
 const mouseIdleDelayMs = 350;
+const typingIdleDelayMs = 450;
 const keyReleaseForMouse = 0.38;
 const headRubRadius = 78;
 const windowDragThreshold = 4;
@@ -58,6 +59,7 @@ interface KeyMotion {
   holds: number;
   progress: number;
   completingTap: boolean;
+  expandedMousePaw: boolean;
 }
 
 interface HandTarget {
@@ -359,6 +361,10 @@ async function startBearScene(
   let pointer: MousePosition | null = null;
   let nativeMouse = false;
   let mouseIdleTimer: number | undefined;
+  let leftMainUntil = -Infinity;
+  let rightMainUntil = -Infinity;
+  let typingIdleTimer: number | undefined;
+  let typingLean = 0;
   let frameId: number | null = null;
   let previousTime = 0;
   let typingStartedAt = -Infinity;
@@ -405,6 +411,7 @@ async function startBearScene(
     if (left.target === 'mouse') left.from = null;
     else updateHand(left, null, 0);
     updateHand(right, null, 0);
+    clearTypingIdle();
     scheduleMotion();
   }
 
@@ -678,7 +685,7 @@ async function startBearScene(
     }
     if (!fishing || amount === 0) {
       headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
-        undefined, 1, deskIdle);
+        undefined, 1, deskIdle, false, undefined, typingLean);
       return;
     }
 
@@ -700,7 +707,7 @@ async function startBearScene(
       return;
     }
     headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing,
-      headRub, sweatMotion, fishingChairMotion(amount));
+      headRub, sweatMotion, fishingChairMotion(amount), 1, null, false, undefined, typingLean);
   }
 
   function syncCharacter(): Character {
@@ -839,7 +846,7 @@ async function startBearScene(
     let target: KeyMotion | null = null;
     // 右爪在画面左侧。交给鼠标后，按键剩余的回弹不再抢回这只爪。
     for (const motion of motions.values()) {
-      if (keyPosition(motion.key, workstation.devicesFacePet).hand !== 'left') continue;
+      if (keyHand(motion.key, workstation.devicesFacePet, motion.expandedMousePaw) !== 'left') continue;
       const finishingRelease = !mouseActive && left.target === motion.key;
       if (motion.holds > 0 || motion.completingTap || motion.progress > keyReleaseForMouse || finishingRelease) {
         target = motion;
@@ -851,13 +858,14 @@ async function startBearScene(
   function updateScene(seconds: number, immediate = false): boolean {
     const { devicesFacePet, keyboardLayout } = workstation;
     const mouseActive = mouseIdleTimer !== undefined;
-    let leftTarget = keyTarget(keyForMousePaw(mouseActive), devicesFacePet, keyboardLayout);
+    const leftKeyMotion = keyForMousePaw(mouseActive);
+    let leftTarget = keyTarget(leftKeyMotion, devicesFacePet, keyboardLayout);
     let rightTarget: KeyMotion | null = null;
     let activeKey: KeyPlacement | undefined;
     depths.clear();
     for (const [key, motion] of motions) {
       // 顺序按最近一次按下更新。每只爪优先照顾自己这侧最后按的键。
-      if (keyPosition(key, devicesFacePet).hand === 'right') rightTarget = motion;
+      if (keyHand(key, devicesFacePet, motion.expandedMousePaw) === 'right') rightTarget = motion;
       if (motion.holds > 0 || motion.completingTap) activeKey = key;
       const depth = pressDepthAt(motion.progress);
       if (depth > 0) depths.set(key, depth);
@@ -876,6 +884,16 @@ async function startBearScene(
     }
     const leftMoving = updateHand(left, leftTarget, seconds);
     const rightMoving = updateHand(right, keyTarget(rightTarget, devicesFacePet, keyboardLayout), seconds);
+    let typingGoal = 0;
+    if (!mouseActive && !headRubGesture && !cheekPinchGesture) {
+      const now = performance.now();
+      const leftMain = leftKeyMotion ? isMainTypingKey(leftKeyMotion.key) : leftMainUntil > now;
+      const rightMain = rightTarget ? isMainTypingKey(rightTarget.key) : rightMainUntil > now;
+      if (leftMain && rightMain) typingGoal = 1;
+    }
+    const typingBlend = immediate ? 1 : 1 - Math.exp(-(typingGoal > typingLean ? 12 : 8) * seconds);
+    typingLean = approach(typingLean, typingGoal, typingBlend, 0.004);
+    const typingMoving = typingLean !== typingGoal;
     const rubX = headRubGesture?.offset.x ?? 0;
     const rubY = headRubGesture?.offset.y ?? 0;
     const rubAmount = headRubGesture ? 1 : 0;
@@ -898,7 +916,7 @@ async function startBearScene(
     if (cheekPinch.amount === 0) cheekPinch.returning = false;
     const pinchMoving = cheekPinch.x !== pinchX || cheekPinch.y !== pinchY || cheekPinch.amount !== pinchAmount;
     render();
-    return leftMoving || rightMoving || mouseMoving || headMoving || pinchMoving;
+    return leftMoving || rightMoving || mouseMoving || typingMoving || headMoving || pinchMoving;
   }
 
   function animate(time: number): void {
@@ -961,6 +979,32 @@ async function startBearScene(
     scheduleMotion();
   }
 
+  function clearTypingIdle(): void {
+    window.clearTimeout(typingIdleTimer);
+    typingIdleTimer = undefined;
+    leftMainUntil = -Infinity;
+    rightMainUntil = -Infinity;
+  }
+
+  function noteHandKey(key: KeyPlacement, expandedMousePaw: boolean): void {
+    const now = performance.now();
+    const until = isMainTypingKey(key) && mouseIdleTimer === undefined ? now + typingIdleDelayMs : -Infinity;
+    if (keyHand(key, workstation.devicesFacePet, expandedMousePaw) === 'left') leftMainUntil = until;
+    else rightMainUntil = until;
+    window.clearTimeout(typingIdleTimer);
+    typingIdleTimer = undefined;
+    const nextExpiry = Math.min(
+      leftMainUntil > now ? leftMainUntil : Infinity,
+      rightMainUntil > now ? rightMainUntil : Infinity,
+    );
+    if (Number.isFinite(nextExpiry)) {
+      typingIdleTimer = window.setTimeout(() => {
+        typingIdleTimer = undefined;
+        scheduleMotion();
+      }, Math.ceil(nextExpiry - now));
+    }
+  }
+
   function clearSweat(): void {
     window.clearTimeout(sweatIdleTimer);
     sweatIdleTimer = undefined;
@@ -984,13 +1028,15 @@ async function startBearScene(
   function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
     if (inputs.has(source)) return;
     if (fromKeyboard) recordKeyPress();
-    const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false };
+    const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false, expandedMousePaw: false };
     inputs.set(source, motion);
     if (motion.holds++ > 0) {
       if (fromKeyboard) scheduleMotion();
       return;
     }
+    motion.expandedMousePaw = mouseIdleTimer === undefined;
     motion.completingTap = true;
+    noteHandKey(key, motion.expandedMousePaw);
     motions.delete(key);
     motions.set(key, motion);
     if (projectionEnabled && !fishingFrameVisible && !characterSwitch && entranceStartedAt === null) {
@@ -1007,7 +1053,10 @@ async function startBearScene(
     const motion = inputs.get(source);
     if (!motion) return;
     inputs.delete(source);
-    if (--motion.holds === 0) updateInput(motion);
+    if (--motion.holds === 0) {
+      noteHandKey(motion.key, motion.expandedMousePaw);
+      updateInput(motion);
+    }
   }
 
   function preserveBrowserShortcut(event: KeyboardEvent): boolean {
@@ -1042,6 +1091,7 @@ async function startBearScene(
 
   function moveMouse(deltaX: number, deltaY: number): void {
     if (headRubGesture || cheekPinchGesture) return;
+    clearTypingIdle();
     if (!keyForMousePaw(true)) {
       // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围；键鼠反向时轨迹同步旋转 180°。
       const home = mouseHomeFor(workstation.keyboardLayout);
@@ -1266,6 +1316,7 @@ async function startBearScene(
     typingStartedAt = -Infinity;
     lastKeyPressAt = -Infinity;
     clearSweat();
+    clearTypingIdle();
     if (cancelGestures) {
       stopCheekPinch();
       stopHeadRub();
@@ -1301,6 +1352,7 @@ async function startBearScene(
         if (left.target === 'mouse') left.from = null;
         else updateHand(left, null, 0);
         updateHand(right, null, 0);
+        clearTypingIdle();
         scheduleMotion();
       }
       if (isKeyboardLayout(payload.keyboardLayout)) {

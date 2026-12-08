@@ -1,5 +1,6 @@
 import {
-  drawKeyboard, keyboardCenterX, referenceKeyPoint, type Facing, type KeyboardLayout, type KeyPlacement,
+  drawKeyboard, keyboardCenterX, referenceKeyPoint, typingShiftFor,
+  type Facing, type KeyboardLayout, type KeyPlacement,
 } from './keyboard';
 import { drawMouse, mouseHome, type MousePosition } from './mouse';
 import { drawSwivelChair, type ChairMotion } from './swivelChair';
@@ -779,7 +780,7 @@ export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
-  characterOnly = false, gazeOffset?: Point,
+  characterOnly = false, gazeOffset?: Point, typingLean = 0,
 ): HeadHitArea {
   const { mouse } = workstation;
   const seatBlend = chair?.seatBlend ?? 0;
@@ -798,26 +799,37 @@ export function drawBearScene(
   const bothExtended = smoothStep(Math.min(leftKeyReach, rightReach) / 0.86);
   const neckLift = 5 * bothExtended;
 
-  // 上身绕坐姿下方倾向鼠标，双爪用新坐标换算落点，仍能对准鼠标和键帽。
+  // 上身绕坐姿下方倾向鼠标或长键盘的主打字区，双爪用新坐标换算落点，仍能对准鼠标和键帽。
   const lean = mouseReach * (1 - 0.18 * rightReach);
   const towardMouse = 15 + (mouseHome.x - mouse.x) * 0.25;
   let bodyTransform = lean > 0 ? bearToScene
     .translate(-towardMouse * lean, (1.6 + (mouse.y - mouseHome.y) * 0.1) * lean)
     .translate(120, 172).rotate(-6 * lean).translate(-120, -172) : bearToScene;
+  const typingShiftX = typingLean > 0
+    ? typingShiftFor(workstation.keyboardLayout, workstation.devicesFacePet)
+      * typingLean * pawFree * (1 - seatBlend) * (1 - mouseReach)
+    : 0;
+  if (typingShiftX !== 0) {
+    bodyTransform = bodyTransform
+      .translate(typingShiftX, Math.abs(typingShiftX) * 0.05)
+      .translateSelf(120, 178).rotateSelf(typingShiftX * 0.15).translateSelf(-120, -178);
+  }
+  let toBear = bodyTransform === bearToScene ? sceneToBear : bodyTransform.inverse();
   let frontOverlap = 0;
   if (rightMotion && rightReach > 0) {
     // 够右上角时重心先跟向键帽，避免前爪从脸颊下方横拉出去。
-    const target = sceneToBear.transformPoint(rightMotion.aim);
+    const target = toBear.transformPoint(rightMotion.aim);
     const outward = smoothStep((target.x - 161) / 47);
     const backRow = 1 - smoothStep((target.y - 190) / 24);
     frontOverlap = smoothStep((target.x - 145) / 30) * backRow * smoothStep((rightReach - 0.12) / 0.5);
     const shift = rightReach * outward * backRow * (1 - 0.45 * leftReach);
-    if (shift > 0) {
-      bodyTransform = bodyTransform.translate(16 * shift, 0)
-        .translateSelf(120, 195).rotateSelf(4 * shift).translateSelf(-120, -195);
+    const extraShift = Math.max(0, 16 * shift - Math.max(0, typingShiftX));
+    if (extraShift > 0) {
+      bodyTransform = bodyTransform.translate(extraShift, 0)
+        .translateSelf(120, 195).rotateSelf(extraShift * 0.25).translateSelf(-120, -195);
+      toBear = bodyTransform.inverse();
     }
   }
-  const toBear = bodyTransform === bearToScene ? sceneToBear : bodyTransform.inverse();
   const left = posePaw(leftMotion, leftReach, false, bothExtended, toBear);
   const right = rightMotion && rightReach > 0 ? posePaw(rightMotion, rightReach, true, bothExtended, toBear) : null;
   positionShoulder(left, neckLift);
@@ -836,7 +848,8 @@ export function drawBearScene(
     : tea ? tea.mugLift * 1.5 + Math.min(0, tea.headDy) * 0.25
     : boba ? boba.cupLift * 1.2
     : sleep ? sleep.sleepPose * 4.2 + Math.min(0, sleep.headDy) * 0.3 : 0;
-  const chairShiftX = phone ? phone.hunch * 1.0 : tea ? tea.mugLift * 0.8 : boba ? boba.cupLift * 0.6 : sleep ? sleep.sleepPose * 2.0 : 0;
+  const chairShiftX = (phone ? phone.hunch * 1.0 : tea ? tea.mugLift * 0.8 : boba ? boba.cupLift * 0.6 : sleep ? sleep.sleepPose * 2.0 : 0)
+    + typingShiftX * 0.6;
   const chairShiftY = phone ? phone.hunch * 2.2 : tea ? tea.mugLift * 1.2 : boba ? boba.cupLift * 0.9 : sleep ? sleep.sleepPose * 2.5 : 0;
   const chairOverlay = !chair && (chairShiftX !== 0 || chairShiftY !== 0)
     ? { camera: new DOMMatrix().translate(chairShiftX * 2, chairShiftY * 2) }
@@ -844,6 +857,8 @@ export function drawBearScene(
 
   if (!characterOnly) drawSceneChair(ctx, character, chairOverlay);
   ctx.save();
+  // 常规坐姿下将键盘后方的躯干裁在键盘高度内，避免 104/108 布局向鼠标极限前倾时躯干底边从键盘下方露出。
+  if (!characterOnly && workstationOpacity > 0 && !chair) clipAboveKeyboard(ctx, 20);
   applyBearStyle(ctx, bodyInScene, character);
   let bodyPaths: Path2D[] | undefined;
   if (seatBlend < 1) {

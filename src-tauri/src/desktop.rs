@@ -379,8 +379,7 @@ pub fn set_pet_preference(
             | PreferenceChange::DevicesFacePet(_)
             | PreferenceChange::KeyboardLayout(_)
     ) {
-        window
-            .emit("pet-preferences", preferences)
+        app.emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;
     }
     saved.map_err(|error| error.to_string())
@@ -1104,9 +1103,20 @@ pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PetMenuState {
+    paused: bool,
+    character: Character,
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[tauri::command]
-pub fn pet_menu_paused(desktop: State<'_, Desktop>) -> bool {
-    desktop.paused.load(Ordering::Relaxed)
+pub fn pet_menu_state(desktop: State<'_, Desktop>) -> PetMenuState {
+    PetMenuState {
+        paused: desktop.paused.load(Ordering::Relaxed),
+        character: desktop.file.lock().unwrap().saved.preferences.character,
+    }
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

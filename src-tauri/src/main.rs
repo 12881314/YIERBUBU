@@ -43,7 +43,7 @@ fn main() {
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-            desktop::pet_menu_paused,
+            desktop::pet_menu_state,
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             desktop::close_pet_menu,
             #[cfg(target_os = "macos")]
