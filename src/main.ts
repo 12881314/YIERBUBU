@@ -23,7 +23,7 @@ import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import {
   addCanvasKeyProjection, drawCanvasKeyProjections, showKeyProjection, type CanvasKeyProjection,
 } from './keyProjection';
-import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
+import { tauri, type PassThroughCursor, type PetPreferences, type PetSettings } from './desktopApi';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -38,6 +38,8 @@ const sweatFadeMs = 240;
 const fishingExitMs = 1_340;
 const fishingCycleStartMs = fishingEnterMs * fishingHandoff;
 const fishingEntryOffsetMs = 62;
+const passThroughHoverOpacity = 50;
+const passThroughHoverRecheckMs = 100;
 
 type PetAction =
   | { kind: 'key' | 'backgroundKey'; code: string; down: boolean }
@@ -221,7 +223,12 @@ async function startBearScene(
   let inputEnabled = true;
   const displayContext = ctx;
   let frameBuffer: HTMLCanvasElement | undefined;
+  let baseOpacity = 100;
   let sceneOpacity = 100;
+  let passThroughCursor: PassThroughCursor | null = null;
+  let passThroughHovered = false;
+  let lastHoverCheckAt = -Infinity;
+  let exitStartedAt: number | null = null;
   let nativeFrameEnabled = true;
   let nativeFrameVisible = false;
   let nativeFrameTimer: number | undefined;
@@ -233,11 +240,45 @@ async function startBearScene(
   const workstation = { pressDepths: depths, mouse, devicesFacePet: false };
   let character = syncCharacter();
 
-  function setSceneOpacity(percentage: number): void {
-    sceneOpacity = percentage;
-    queueNativeFrame();
+  function applySceneOpacity(): void {
+    const percentage = passThroughHovered && exitStartedAt === null
+      ? Math.min(baseOpacity, passThroughHoverOpacity)
+      : baseOpacity;
+    if (sceneOpacity !== percentage) {
+      sceneOpacity = percentage;
+      queueNativeFrame();
+    }
     const opacity = String(percentage / 100);
     if (stage.style.opacity !== opacity) stage.style.opacity = opacity;
+  }
+
+  function setBaseOpacity(percentage: number): void {
+    baseOpacity = percentage;
+    applySceneOpacity();
+  }
+
+  function isCursorOnCharacter(cursor: PassThroughCursor): boolean {
+    if (canvas.width <= 0 || canvas.height <= 0) return false;
+    const x = Math.min(canvas.width - 1, Math.max(0, Math.floor(cursor.x * canvas.width)));
+    const y = Math.min(canvas.height - 1, Math.max(0, Math.floor(cursor.y * canvas.height)));
+    return ctx.getImageData(x, y, 1, 1).data[3] > 0;
+  }
+
+  function syncPassThroughHover(force = false): void {
+    if (!passThroughCursor || exitStartedAt !== null) {
+      lastHoverCheckAt = -Infinity;
+      if (!passThroughHovered) return;
+      passThroughHovered = false;
+      applySceneOpacity();
+      return;
+    }
+    const now = performance.now();
+    if (!force && now - lastHoverCheckAt < passThroughHoverRecheckMs) return;
+    lastHoverCheckAt = now;
+    const hovered = isCursorOnCharacter(passThroughCursor);
+    if (passThroughHovered === hovered) return;
+    passThroughHovered = hovered;
+    applySceneOpacity();
   }
 
   if (tauri) {
@@ -257,7 +298,8 @@ async function startBearScene(
       character = settings.preferences.character;
       projectionEnabled = settings.preferences.keyProjection;
       workstation.devicesFacePet = settings.preferences.devicesFacePet;
-      setSceneOpacity(settings.preferences.opacity);
+      passThroughCursor = settings.passThroughCursor ?? null;
+      setBaseOpacity(settings.preferences.opacity);
     } catch (error) {
       console.error('读取桌宠设置失败', error);
     }
@@ -280,7 +322,6 @@ async function startBearScene(
   let gazeKey: KeyPlacement | undefined;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let entranceStartedAt: number | null = reducedMotion.matches || document.hidden ? null : performance.now();
-  let exitStartedAt: number | null = null;
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
   const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
@@ -480,6 +521,7 @@ async function startBearScene(
 
   function render(): void {
     drawFrame();
+    syncPassThroughHover();
     if (frameBuffer) {
       if (canvasProjections.length) {
         ctx.save();
@@ -747,6 +789,7 @@ async function startBearScene(
       // Assigning canvas width or height resets the display context state.
       displayContext.globalCompositeOperation = 'copy';
     }
+    lastHoverCheckAt = -Infinity;
     render();
   }
 
@@ -1203,7 +1246,7 @@ async function startBearScene(
       clearKeyProjections();
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
-      setSceneOpacity(payload.opacity);
+      setBaseOpacity(payload.opacity);
       if (workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
         finishKeyTap(false);
@@ -1215,6 +1258,10 @@ async function startBearScene(
       }
       setProjectionEnabled(payload.keyProjection);
       selectCharacter(payload.character);
+    });
+    void petWindow.listen<PassThroughCursor | null>('pet-pass-through-cursor', ({ payload }) => {
+      passThroughCursor = payload;
+      syncPassThroughHover(true);
     });
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
       if (payload.kind === 'reset') nativeMouse = false;
@@ -1244,6 +1291,7 @@ async function startBearScene(
       resetInput();
       clearKeyProjections();
       exitStartedAt = performance.now();
+      syncPassThroughHover();
       updateSceneLabel();
       scheduleMotion();
     });

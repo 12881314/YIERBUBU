@@ -20,10 +20,16 @@ export type PreferenceChange =
     }[keyof PetPreferences]
   | { kind: 'autostart' | 'overFullscreen'; value: boolean };
 
+export interface PassThroughCursor {
+  x: number;
+  y: number;
+}
+
 export interface PetSettings {
   preferences: PetPreferences;
   inputEnabled: boolean;
   autostart: boolean;
+  passThroughCursor?: PassThroughCursor | null;
   gameMode?: boolean;
   macosInput?: MacosInputStatus;
   overFullscreen?: boolean;
