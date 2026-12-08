@@ -346,8 +346,7 @@ async function startBearScene(
   let selectedCharacter = character;
   let characterSwitch: { to: Character; startedAt: number } | null = null;
   let gazeKey: KeyPlacement | undefined;
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let entranceStartedAt: number | null = reducedMotion.matches || document.hidden ? null : performance.now();
+  let entranceStartedAt: number | null = document.hidden ? null : performance.now();
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
   const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
@@ -416,10 +415,6 @@ async function startBearScene(
   }
 
   function fishingMotionAt(now: number): FishingMotion | null {
-    if (reducedMotion.matches) {
-      if (idleExit?.kind === 'fishing') idleExit = null;
-      return activeIdle?.kind === 'fishing' ? { elapsedMs: fishingEnterMs, amount: 1 } : null;
-    }
     if (activeIdle?.kind === 'fishing') {
       const elapsedMs = now - activeIdle.startedAt;
       return { elapsedMs, amount: Math.min(1, elapsedMs / fishingEnterMs) };
@@ -439,14 +434,8 @@ async function startBearScene(
   }
 
   function currentDeskIdleAt(now: number): DeskIdlePose | null {
-    if (reducedMotion.matches) {
-      if (idleExit?.kind === 'desk') idleExit = null;
-      return activeIdle && activeIdle.kind !== 'fishing'
-        ? deskIdlePoseAt(activeIdle.kind, deskIdleEnterMs[activeIdle.kind], true, character)
-        : null;
-    }
     if (activeIdle && activeIdle.kind !== 'fishing') {
-      return deskIdlePoseAt(activeIdle.kind, now - activeIdle.startedAt, false, character);
+      return deskIdlePoseAt(activeIdle.kind, now - activeIdle.startedAt, character);
     }
     if (idleExit?.kind === 'desk') {
       const pose = deskIdleExitPoseAt(idleExit.from, now - idleExit.at);
@@ -487,12 +476,10 @@ async function startBearScene(
     if (!activeIdle) return;
     const elapsedMs = now - activeIdle.startedAt;
     if (isShortIdle(activeIdle.kind)) lastShortIdleEndedAt = now;
-    if (reducedMotion.matches) {
-      idleExit = null;
-    } else if (activeIdle.kind === 'fishing') {
+    if (activeIdle.kind === 'fishing') {
       idleExit = { kind: 'fishing', at: now, elapsedMs };
     } else {
-      const from = deskIdlePoseAt(activeIdle.kind, elapsedMs, false, character);
+      const from = deskIdlePoseAt(activeIdle.kind, elapsedMs, character);
       idleExit = from ? { kind: 'desk', at: now, from } : null;
     }
     const previousText = `${character}${idleDescriptions[activeIdle.kind]}`;
@@ -527,11 +514,6 @@ async function startBearScene(
       if (remaining <= 0) {
         beginIdleExit(now);
         scheduleMotion();
-        if (reducedMotion.matches) scheduleIdleTick(now);
-        return;
-      }
-      if (reducedMotion.matches) {
-        armIdleTimer(now, remaining);
         return;
       }
       if ('nextFrameIn' in action) {
@@ -549,11 +531,6 @@ async function startBearScene(
     if (deepSleepRemaining <= 0) {
       beginIdleExit(now, true);
       scheduleMotion();
-      return;
-    }
-
-    if (reducedMotion.matches) {
-      if (Number.isFinite(deepSleepRemaining)) armIdleTimer(now, deepSleepRemaining);
       return;
     }
 
@@ -575,7 +552,7 @@ async function startBearScene(
       if (canvasProjections.length) {
         ctx.save();
         ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
-        drawCanvasKeyProjections(ctx, canvasProjections, performance.now(), reducedMotion.matches);
+        drawCanvasKeyProjections(ctx, canvasProjections, performance.now());
         ctx.restore();
       }
       // Replace the entire visible bitmap, including transparent pixels.
@@ -646,9 +623,8 @@ async function startBearScene(
     }
     updateCharacterSwitch(now);
     const sweatMotion = sweat && {
-      elapsedMs: reducedMotion.matches ? 750 : now - sweat.startedAt,
-      opacity: reducedMotion.matches ? 1
-        : 1 - Math.min(1, Math.max(0, (now - sweat.lastPressAt - rapidKeyGapMs) / sweatFadeMs)),
+      elapsedMs: now - sweat.startedAt,
+      opacity: 1 - Math.min(1, Math.max(0, (now - sweat.lastPressAt - rapidKeyGapMs) / sweatFadeMs)),
     };
     const fishing = fishingMotionAt(now);
     let deskIdle = currentDeskIdleAt(now);
@@ -667,7 +643,7 @@ async function startBearScene(
     }
     if (cheekPinch.amount > 0) {
       fishingFrameVisible = false;
-      headHitArea = drawCheekPinchFrame(ctx, workstation, character, cheekPinch, reducedMotion.matches);
+      headHitArea = drawCheekPinchFrame(ctx, workstation, character, cheekPinch);
       return;
     }
     fishingFrameVisible = amount >= fishingHandoff;
@@ -691,8 +667,7 @@ async function startBearScene(
 
     if (fishingFrameVisible) {
       const entryTime = fishingEntryFrame * fishingFrameMs;
-      const elapsed = reducedMotion.matches ? 0
-        : entryTime + fishingEntryOffsetMs + Math.max(0, fishing.elapsedMs - fishingCycleStartMs);
+      const elapsed = entryTime + fishingEntryOffsetMs + Math.max(0, fishing.elapsedMs - fishingCycleStartMs);
       const titleOpacity = smoothStep((amount - 0.82) / 0.18);
       drawSceneChair(ctx, character, { swivel: 1 });
       headHitArea = drawFishingFrame(ctx, character, elapsed, titleOpacity);
@@ -723,7 +698,7 @@ async function startBearScene(
     canvas.setAttribute('aria-label', label);
   }
 
-  // 出场动画只在这里结束：播完、切换角色、窗口隐藏或开启「减少动态效果」时。
+  // 出场动画只在这里结束：播完、切换角色或窗口隐藏时。
   function endEntrance(now = performance.now()): void {
     if (entranceStartedAt === null) return;
     entranceStartedAt = null;
@@ -734,8 +709,7 @@ async function startBearScene(
   function updateCharacterSwitch(now: number): void {
     if (!characterSwitch && selectedCharacter === character) return;
 
-    const animateSwitch = !reducedMotion.matches && switchSpritesReady();
-    if (!animateSwitch) {
+    if (!switchSpritesReady()) {
       characterSwitch = null;
       idleExit = null;
       character = selectedCharacter;
@@ -921,11 +895,6 @@ async function startBearScene(
 
   function animate(time: number): void {
     frameId = null;
-    if (reducedMotion.matches) {
-      render();
-      if (canvasProjections.length) frameId = requestAnimationFrame(animate);
-      return;
-    }
     const seconds = previousTime === 0 ? 1 / 60 : Math.min((time - previousTime) / 1_000, 0.05);
     previousTime = time;
     let keysMoving = false;
@@ -958,20 +927,16 @@ async function startBearScene(
     if (frameId !== null) cancelAnimationFrame(frameId);
     frameId = null;
     previousTime = 0;
-    if (reducedMotion.matches) endEntrance();
-    for (const [key, motion] of motions) {
-      motion.completingTap = false;
-      motion.progress = motion.holds > 0 ? 1 : 0;
-      if (motion.progress === 0) motions.delete(key);
+    updateScene(0, true);
+    const idleEntering = !document.hidden && activeIdle !== null
+      && performance.now() - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
+    if (canvasProjections.length || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null) {
+      scheduleMotion();
     }
-    updateScene(changeKeySeconds, true);
-    if (reducedMotion.matches && canvasProjections.length) frameId = requestAnimationFrame(animate);
-    if (!reducedMotion.matches && (sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
-    if (reducedMotion.matches) finishMotion();
-    else if (frameId === null) frameId = requestAnimationFrame(animate);
+    if (frameId === null) frameId = requestAnimationFrame(animate);
   }
 
   function updateInput(motion: KeyMotion): void {
@@ -1407,11 +1372,6 @@ async function startBearScene(
       clearKeyProjections();
     }
     updateIdleScene();
-  });
-  reducedMotion.addEventListener('change', () => {
-    clearKeyProjections();
-    finishMotion();
-    if (activeIdle !== null || pendingSleep) updateIdleScene();
   });
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);

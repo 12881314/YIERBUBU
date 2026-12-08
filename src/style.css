@@ -286,24 +286,3 @@ h1 {
   45% { opacity: .8; }
   100% { opacity: 0; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .desktop-pet .scene-stage {
-    transition: none;
-  }
-
-  .key-projection-beam,
-  .key-projection-origin::after {
-    display: none;
-  }
-
-  .projected-keycap {
-    transform: translate(-50%, calc(-50% - var(--key-rise))) scale(var(--keycap-scale));
-    animation: key-projection-still 650ms ease-out both;
-  }
-}
-
-@keyframes key-projection-still {
-  0%, 72% { opacity: .68; }
-  100% { opacity: 0; }
-}
