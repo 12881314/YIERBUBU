@@ -13,7 +13,7 @@ import {
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { drawEntrance, entranceMs } from './entrance';
 import { drawExit, exitMs, redrawWhenExitLoads } from './exit';
-import { drawStretchFrame, stretchFramesReady } from './stretch';
+import { drawStretchFrame } from './stretch';
 import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
 import { whistleDurationMs } from './whistle';
 import { drawMakeupFrame } from './makeup';
@@ -89,7 +89,7 @@ type LongIdleKind = 'fishing' | 'phone';
 const shortIdleActions = {
   tea: { durationMs: teaDurationMs, weight: 2 },
   boba: { durationMs: bobaDurationMs, weight: 2 },
-  stretch: { durationMs: stretchDurationMs, weight: 2, ready: stretchFramesReady },
+  stretch: { durationMs: stretchDurationMs, weight: 2 },
   whistle: { durationMs: whistleDurationMs, weight: 1 },
   makeup: {
     durationMs: makeupDurationMs, weight: 2, nextFrameIn: makeupNextFrameIn,
