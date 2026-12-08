@@ -83,12 +83,13 @@ const rows: readonly (readonly Key[])[] = [
 ];
 
 const unitWidth = 30;
+const keyGap = 3;
 const rowPitch = 25;
 const padding = 8;
 const keyHeight = 20;
 const capDepth = 4;
-const deckWidth = 15 * unitWidth + padding * 2;
-const deckHeight = rows.length * rowPitch + padding * 2;
+const deckWidth = 15 * unitWidth - keyGap + padding * 2;
+const deckHeight = (rows.length - 1) * rowPitch + keyHeight + capDepth + padding * 2;
 
 // 以键盘后沿中点为锚统一缩放，让后沿仍能贴合小熊的坐姿。
 const projection = new DOMMatrix()
@@ -107,7 +108,7 @@ const positions: KeyPlacement[] = rows.flatMap((row, rowIndex) => {
   let startX = padding;
   return row.map(({ units = 1, ...key }, column) => {
     const cellWidth = units * unitWidth;
-    const width = cellWidth - 3;
+    const width = cellWidth - keyGap;
     const y = padding + rowIndex * rowPitch;
     const keyCenter = (startX - padding + cellWidth / 2) / unitWidth;
     const facing = keyCenter < 5 ? 'left' : keyCenter < 10 ? 'center' : 'right';
@@ -116,7 +117,7 @@ const positions: KeyPlacement[] = rows.flatMap((row, rowIndex) => {
       normal: { x: startX, y, hand: column < leftHandKeysPerRow[rowIndex] ? 'left' : 'right', facing },
       reversed: {
         x: deckWidth - startX - width,
-        y: deckHeight - y - keyHeight,
+        y: deckHeight - y - keyHeight - capDepth,
         hand: column < rightHandKeysPerReversedRow[rowIndex] ? 'right' : 'left',
         facing: facing === 'center' ? facing : facing === 'left' ? 'right' : 'left',
       },
