@@ -1,7 +1,7 @@
 import type { Character } from './bearScene';
+import type { KeyboardLayout } from './keyboard';
 
 interface PetWindow {
-  startDragging(): Promise<void>;
   listen<T>(event: string, callback: (event: { payload: T }) => void): Promise<() => void>;
 }
 
@@ -12,6 +12,7 @@ export interface PetPreferences {
   alwaysOnTop: boolean;
   keyProjection: boolean;
   devicesFacePet: boolean;
+  keyboardLayout: KeyboardLayout;
 }
 
 export type PreferenceChange =

@@ -37,6 +37,7 @@ fn main() {
             desktop::set_pet_preference,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
+            desktop::start_pet_dragging,
             #[cfg(target_os = "linux")]
             linux_presentation::present_pet_frame,
             #[cfg(windows)]

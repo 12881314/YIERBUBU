@@ -72,11 +72,21 @@ h1 {
   outline-offset: 2px;
 }
 
-.projection-setting {
+.projection-setting,
+.layout-setting {
   display: flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
+}
+
+.layout-setting select {
+  padding: 4px 8px;
+  border: 1px solid #cdbfb4;
+  border-radius: 8px;
+  background: #fffdfa;
+  color: inherit;
+  font: inherit;
 }
 
 .scene-header input[type="checkbox"] {

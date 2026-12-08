@@ -1,10 +1,12 @@
 import { scene, type Character } from './bearScene';
-import { createKeycapProjection, type KeyPlacement } from './keyboard';
+import { createKeycapProjection, type KeyboardLayout, type KeyPlacement } from './keyboard';
 
 const maxProjections = 6;
 
-export function showKeyProjection(layer: HTMLElement, key: KeyPlacement, character: Character, devicesFacePet: boolean): void {
-  const { canvas, center, width, light } = createKeycapProjection(key, character, devicesFacePet);
+export function showKeyProjection(
+  layer: HTMLElement, key: KeyPlacement, character: Character, devicesFacePet: boolean, keyboardLayout: KeyboardLayout,
+): void {
+  const { canvas, center, width, light } = createKeycapProjection(key, character, devicesFacePet, keyboardLayout);
   const origin = document.createElement('span');
   origin.className = 'key-projection-origin';
   origin.style.left = `${center.x / scene.width * 100}%`;
@@ -38,8 +40,9 @@ export function addCanvasKeyProjection(
   key: KeyPlacement,
   character: Character,
   devicesFacePet: boolean,
+  keyboardLayout: KeyboardLayout,
 ): void {
-  const cap = createKeycapProjection(key, character, devicesFacePet);
+  const cap = createKeycapProjection(key, character, devicesFacePet, keyboardLayout);
   if (projections.length >= maxProjections) projections.shift();
   projections.push({
     key,

@@ -27,13 +27,26 @@ const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 722.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 768.0;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum Character {
     #[default]
     一二,
     布布,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+pub enum KeyboardLayout {
+    #[default]
+    #[serde(rename = "87")]
+    Layout87,
+    #[serde(rename = "98")]
+    Layout98,
+    #[serde(rename = "104")]
+    Layout104,
+    #[serde(rename = "108")]
+    Layout108,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -45,6 +58,7 @@ struct Preferences {
     always_on_top: bool,
     key_projection: bool,
     devices_face_pet: bool,
+    keyboard_layout: KeyboardLayout,
 }
 
 impl Default for Preferences {
@@ -56,6 +70,7 @@ impl Default for Preferences {
             always_on_top: true,
             key_projection: false,
             devices_face_pet: false,
+            keyboard_layout: KeyboardLayout::default(),
         }
     }
 }
@@ -69,6 +84,7 @@ pub enum PreferenceChange {
     AlwaysOnTop(bool),
     KeyProjection(bool),
     DevicesFacePet(bool),
+    KeyboardLayout(KeyboardLayout),
     Autostart(bool),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
@@ -339,6 +355,7 @@ pub fn set_pet_preference(
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
+        PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::Autostart(_) => unreachable!(),
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
@@ -360,12 +377,66 @@ pub fn set_pet_preference(
             | PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::DevicesFacePet(_)
+            | PreferenceChange::KeyboardLayout(_)
     ) {
         window
             .emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;
     }
     saved.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::{HWND, LPARAM, POINT, WPARAM},
+            UI::{
+                Input::KeyboardAndMouse::{
+                    GetAsyncKeyState, ReleaseCapture, VK_LBUTTON, VK_RBUTTON,
+                },
+                WindowsAndMessaging::{
+                    GetCursorPos, GetSystemMetrics, PostMessageW, HTCAPTION, SM_SWAPBUTTON,
+                    WM_NCLBUTTONDOWN,
+                },
+            },
+        };
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+        // Bypass tao's `window_state.dragging` lock, which never clears if a quick click
+        // never triggers WM_EXITSIZEMOVE, and pass packed cursor coordinates in LPARAM.
+        window
+            .run_on_main_thread(move || unsafe {
+                let primary_button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+                    VK_RBUTTON
+                } else {
+                    VK_LBUTTON
+                };
+                if GetAsyncKeyState(i32::from(primary_button.0)) >= 0 {
+                    return;
+                }
+                let mut pos = POINT::default();
+                let _ = GetCursorPos(&mut pos);
+                let lparam = LPARAM(
+                    ((pos.x as u16 as usize) | ((pos.y as u16 as usize) << 16)) as isize,
+                );
+                let _ = ReleaseCapture();
+                let _ = PostMessageW(
+                    Some(HWND(hwnd as *mut _)),
+                    WM_NCLBUTTONDOWN,
+                    WPARAM(HTCAPTION as usize),
+                    lparam,
+                );
+            })
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        window.start_dragging().map_err(|error| error.to_string())
+    }
 }
 
 #[tauri::command]

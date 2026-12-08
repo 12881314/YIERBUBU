@@ -1,5 +1,6 @@
 import './settings.css';
 import { tauri, type LinuxInputStatus, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
+import { defaultKeyboardLayout, isKeyboardLayout } from './keyboard';
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
@@ -10,6 +11,7 @@ const ranges = (['scale', 'opacity'] as const).map((kind) => ({
   output: document.querySelector<HTMLOutputElement>(`#${kind}-value`)!,
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
+const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
 const gameMode = document.querySelector<HTMLElement>('#game-mode')!;
 const gameModeAction = document.querySelector<HTMLButtonElement>('#game-mode-action')!;
 const gameModeActive = document.querySelector<HTMLSpanElement>('#game-mode-active')!;
@@ -52,6 +54,8 @@ function displayPreferences(preferences: PetPreferences, autostart: boolean, ove
     displayPercentage(input, output);
   }
   deviceDirection.value = String(preferences.devicesFacePet);
+  keyboardLayout.value = isKeyboardLayout(preferences.keyboardLayout)
+    ? preferences.keyboardLayout : defaultKeyboardLayout;
   macosOverFullscreen.hidden = overFullscreen === undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
     if (input.name === 'autostart' || input.name === 'overFullscreen') {
@@ -160,6 +164,9 @@ macosInputAction.addEventListener('click', () => {
 
 function preferenceFor(input: EventTarget | null): PreferenceChange | undefined {
   if (input === deviceDirection) return { kind: 'devicesFacePet', value: deviceDirection.value === 'true' };
+  if (input === keyboardLayout && isKeyboardLayout(keyboardLayout.value)) {
+    return { kind: 'keyboardLayout', value: keyboardLayout.value };
+  }
   if (!(input instanceof HTMLInputElement)) return;
   switch (input.name) {
     case 'character':

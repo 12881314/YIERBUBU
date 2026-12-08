@@ -1,4 +1,6 @@
-import { aKey, drawKeyboard, keyboardCenterX, keyPoint, type Facing, type KeyPlacement } from './keyboard';
+import {
+  drawKeyboard, keyboardCenterX, referenceKeyPoint, type Facing, type KeyboardLayout, type KeyPlacement,
+} from './keyboard';
 import { drawMouse, mouseHome, type MousePosition } from './mouse';
 import { drawSwivelChair, type ChairMotion } from './swivelChair';
 import { drawChairFeet, drawChairHands, drawChairTorso, seatedWeight } from './chairLimbs';
@@ -510,7 +512,7 @@ function drawTorso(
 
 const palmRadius = 11.5;
 const crossover = 0.5;
-const aRestPoint = sceneToBear.transformPoint(keyPoint(aKey, 0));
+const aRestPoint = sceneToBear.transformPoint(referenceKeyPoint(0));
 
 function poseLongReach(pose: PawPose, keyY: number, bothExtended: number): PawPose {
   // 够到前排时，胸侧和肩线一起向键面靠近，手臂只用一条连续的轮廓。
@@ -608,7 +610,7 @@ function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bot
   const mouseReach = mouseGrip * reach;
   const lift = Math.sin(Math.PI * reach);
   const lowered = Math.max(0, 1 - reach / crossover) ** 2;
-  const reference = pressDepth === 0 ? aRestPoint : sceneToBear.transformPoint(keyPoint(aKey, pressDepth));
+  const reference = pressDepth === 0 ? aRestPoint : sceneToBear.transformPoint(referenceKeyPoint(pressDepth));
   const key = motion ? toBear.transformPoint(motion.aim) : aRestPoint;
   const x = mirrored ? 240 - key.x : key.x;
   const dx = x - reference.x;
@@ -758,15 +760,17 @@ export interface Workstation {
   pressDepths: ReadonlyMap<KeyPlacement, number>;
   mouse: MousePosition;
   devicesFacePet: boolean;
+  keyboardLayout: KeyboardLayout;
 }
 
 export function drawWorkstation(
-  ctx: CanvasRenderingContext2D, { pressDepths, mouse, devicesFacePet }: Workstation, character: Character, opacity = 1,
+  ctx: CanvasRenderingContext2D, { pressDepths, mouse, devicesFacePet, keyboardLayout }: Workstation,
+  character: Character, opacity = 1,
 ): void {
   if (opacity === 0) return;
   ctx.save();
   ctx.globalAlpha *= opacity;
-  drawKeyboard(ctx, pressDepths, character, devicesFacePet);
+  drawKeyboard(ctx, pressDepths, character, devicesFacePet, keyboardLayout);
   drawMouse(ctx, mouse, character === '一二', devicesFacePet);
   ctx.restore();
 }
