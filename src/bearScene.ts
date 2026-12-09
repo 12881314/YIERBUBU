@@ -2,7 +2,7 @@ import {
   drawKeyboard, keyboardCenterX, referenceKeyPoint, typingShiftFor,
   type Facing, type KeyboardLayout, type KeyPlacement,
 } from './keyboard';
-import { drawMouse, mouseHome, type MousePosition } from './mouse';
+import { drawMouse, mouseHome, type MouseButtonDepths, type MousePosition } from './mouse';
 import { drawSwivelChair, type ChairMotion } from './swivelChair';
 import { drawChairFeet, drawChairHands, drawChairTorso, seatedWeight } from './chairLimbs';
 import { clipAboveDesk, drawFishingDesk, drawFishingFeet, drawScoopingFish } from './fishing';
@@ -757,19 +757,20 @@ export function drawSceneChair(
 export interface Workstation {
   pressDepths: ReadonlyMap<KeyPlacement, number>;
   mouse: MousePosition;
+  mouseButtons?: MouseButtonDepths;
   devicesFacePet: boolean;
   keyboardLayout: KeyboardLayout;
 }
 
 export function drawWorkstation(
-  ctx: CanvasRenderingContext2D, { pressDepths, mouse, devicesFacePet, keyboardLayout }: Workstation,
+  ctx: CanvasRenderingContext2D, { pressDepths, mouse, mouseButtons, devicesFacePet, keyboardLayout }: Workstation,
   character: Character, opacity = 1,
 ): void {
   if (opacity === 0) return;
   ctx.save();
   ctx.globalAlpha *= opacity;
   drawKeyboard(ctx, pressDepths, character, devicesFacePet, keyboardLayout);
-  drawMouse(ctx, mouse, character === '一二', devicesFacePet);
+  drawMouse(ctx, mouse, character === '一二', devicesFacePet, mouseButtons);
   ctx.restore();
 }
 
