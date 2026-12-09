@@ -184,6 +184,34 @@ h2 {
   font: inherit;
 }
 
+.switch-row button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+#app-version {
+  font-variant-numeric: tabular-nums;
+}
+
+#update-check-latest {
+  color: #725347;
+  font-size: 13px;
+}
+
+#update-message {
+  margin: 0 0 8px;
+  color: #725347;
+  font-size: 13px;
+}
+
+#update-message[data-tone="error"] {
+  color: #9c322e;
+}
+
+.update-mode-row {
+  border-top: 1px solid #f0e4dd;
+}
+
 #macos-input-status,
 #linux-input-status,
 #game-mode-active,

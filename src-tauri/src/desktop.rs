@@ -33,7 +33,7 @@ const PET_MENU_ROOT_WIDTH: f64 = 180.0;
 #[cfg(windows)]
 const WEBVIEW_SUSPEND_DELAY: Duration = Duration::from_millis(80);
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 768.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 860.0;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub enum Character {
@@ -65,6 +65,14 @@ pub enum KeyboardLayout {
     Layout108,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateMode {
+    #[default]
+    Manual,
+    Auto,
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Preferences {
@@ -75,6 +83,7 @@ struct Preferences {
     key_projection: bool,
     devices_face_pet: bool,
     keyboard_layout: KeyboardLayout,
+    update_mode: UpdateMode,
 }
 
 impl Default for Preferences {
@@ -87,6 +96,7 @@ impl Default for Preferences {
             key_projection: false,
             devices_face_pet: false,
             keyboard_layout: KeyboardLayout::default(),
+            update_mode: UpdateMode::Manual,
         }
     }
 }
@@ -101,6 +111,7 @@ pub enum PreferenceChange {
     KeyProjection(bool),
     DevicesFacePet(bool),
     KeyboardLayout(KeyboardLayout),
+    UpdateMode(UpdateMode),
     Autostart(bool),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
@@ -118,6 +129,7 @@ struct SavedSettings {
     preferences: Preferences,
     position: Option<Position>,
     click_through: bool,
+    ignored_update_version: Option<String>,
     #[cfg(target_os = "macos")]
     macos_input_paused: bool,
     #[cfg(target_os = "macos")]
@@ -222,6 +234,31 @@ impl Desktop {
     fn input_enabled(&self) -> bool {
         true
     }
+
+    pub fn update_mode(&self) -> UpdateMode {
+        self.file.lock().unwrap().saved.preferences.update_mode
+    }
+
+    pub fn ignored_update_version(&self) -> Option<String> {
+        self.file.lock().unwrap().saved.ignored_update_version.clone()
+    }
+
+    pub fn set_ignored_update_version(&self, version: Option<String>) -> Result<(), String> {
+        let mut file = self.file.lock().unwrap();
+        let previous = file.saved.ignored_update_version.clone();
+        if previous == version {
+            return Ok(());
+        }
+        file.saved.ignored_update_version = version;
+        if let Some(task) = file.pending_save.take() {
+            task.abort();
+        }
+        if let Err(error) = file.save() {
+            file.saved.ignored_update_version = previous;
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -259,6 +296,7 @@ pub struct PassThroughCursor {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PetSettings {
+    app_version: String,
     preferences: Preferences,
     input_enabled: bool,
     autostart: bool,
@@ -288,6 +326,7 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
     #[cfg(target_os = "macos")]
     let over_fullscreen = desktop.file.lock().unwrap().saved.macos_over_fullscreen;
     PetSettings {
+        app_version: app.package_info().version.to_string(),
         preferences: desktop.file.lock().unwrap().saved.preferences,
         input_enabled: desktop.input_enabled(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
@@ -396,6 +435,7 @@ pub fn set_pet_preference(
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
+        PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
         PreferenceChange::Autostart(_) => unreachable!(),
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
@@ -730,6 +770,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(position) = window.outer_position() {
         remember_position(app.handle(), position);
     }
+    crate::updater::schedule_startup_check(app.handle());
     Ok(())
 }
 
@@ -868,6 +909,20 @@ pub fn focus_existing(app: &AppHandle) {
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
+}
+
+pub fn prepare_for_update_exit(app: &AppHandle) {
+    #[cfg(windows)]
+    if let Some(input) = app.try_state::<crate::pet_input::PetInput>() {
+        input.stop();
+    }
+    #[cfg(target_os = "macos")]
+    crate::pet_input::macos::stop();
+    #[cfg(target_os = "linux")]
+    if let Some(input) = app.try_state::<crate::pet_input::linux::PetInput>() {
+        input.stop();
+    }
+    flush_settings(app);
 }
 
 pub fn flush_settings(app: &AppHandle) {
@@ -1599,14 +1654,23 @@ mod tests {
     fn saved_settings_defaults_and_round_trips_click_through() {
         let legacy: SavedSettings = serde_json::from_str("{}").unwrap();
         assert!(!legacy.click_through);
+        assert_eq!(legacy.preferences.update_mode, UpdateMode::Manual);
+        assert_eq!(legacy.ignored_update_version, None);
 
         let saved = SavedSettings {
+            preferences: Preferences {
+                update_mode: UpdateMode::Auto,
+                ..Default::default()
+            },
             click_through: true,
+            ignored_update_version: Some("0.2.0".into()),
             ..Default::default()
         };
         let encoded = serde_json::to_vec(&saved).unwrap();
         let decoded: SavedSettings = serde_json::from_slice(&encoded).unwrap();
         assert!(decoded.click_through);
+        assert_eq!(decoded.preferences.update_mode, UpdateMode::Auto);
+        assert_eq!(decoded.ignored_update_version.as_deref(), Some("0.2.0"));
     }
 
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

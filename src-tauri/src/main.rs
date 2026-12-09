@@ -11,6 +11,7 @@ mod dock_menu;
 mod game_mode;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod pet_input;
+mod updater;
 
 fn main() {
     #[cfg(windows)]
@@ -20,13 +21,15 @@ fn main() {
     }
 
     let builder = tauri::Builder::default()
+        .manage(updater::UpdaterManager::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_existing(app);
         }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
-        ));
+        ))
+        .plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(windows)]
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
@@ -38,6 +41,11 @@ fn main() {
             desktop::open_pet_settings,
             desktop::open_pet_menu,
             desktop::start_pet_dragging,
+            updater::check_for_updates,
+            updater::get_update_state,
+            updater::install_pending_update,
+            updater::dismiss_update,
+            updater::ignore_current_update_version,
             #[cfg(target_os = "linux")]
             linux_presentation::present_pet_frame,
             #[cfg(windows)]
@@ -84,6 +92,19 @@ fn main() {
                     }
                     tauri::WindowEvent::Destroyed => {
                         desktop::set_settings_focus(window.app_handle(), false);
+                    }
+                    _ => {}
+                }
+            }
+            if window.label() == "update" {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        if updater::is_busy(window.app_handle()) {
+                            api.prevent_close();
+                        }
+                    }
+                    tauri::WindowEvent::Destroyed => {
+                        updater::on_update_window_destroyed(window.app_handle());
                     }
                     _ => {}
                 }
