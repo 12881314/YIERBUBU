@@ -8,10 +8,12 @@ interface PetMenuState {
 }
 
 const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+const switchCharacter = document.querySelector<HTMLButtonElement>('#switch-character')!;
 const pause = document.querySelector<HTMLButtonElement>('#pause')!;
 
 function applyCharacter(character: Character) {
   document.documentElement.dataset.character = character;
+  switchCharacter.textContent = character === '布布' ? '让一二交班' : '让布布交班';
 }
 
 async function refresh() {

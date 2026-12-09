@@ -29,11 +29,21 @@ const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 #[cfg(target_os = "macos")]
 const MACOS_SETTINGS_HEIGHT: f64 = 768.0;
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub enum Character {
     #[default]
     一二,
     布布,
+}
+
+impl Character {
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    fn other(self) -> Self {
+        match self {
+            Self::一二 => Self::布布,
+            Self::布布 => Self::一二,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -170,7 +180,7 @@ pub struct Desktop {
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     tray_items: OnceLock<TrayItems>,
     #[cfg(target_os = "linux")]
-    context_menu: OnceLock<tauri::menu::Menu<tauri::Wry>>,
+    context_menu: OnceLock<ContextMenu>,
 }
 
 impl Desktop {
@@ -197,6 +207,14 @@ impl Desktop {
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     fn input_enabled(&self) -> bool {
         true
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn switch_character_label(character: Character) -> &'static str {
+    match character {
+        Character::一二 => "让布布交班",
+        Character::布布 => "让一二交班",
     }
 }
 
@@ -371,6 +389,14 @@ pub fn set_pet_preference(
         file.save()
     };
     drop(file);
+    #[cfg(target_os = "linux")]
+    if let PreferenceChange::Character(value) = change {
+        if let Some(context_menu) = desktop.context_menu.get() {
+            let _ = context_menu
+                .switch_character
+                .set_text(switch_character_label(value));
+        }
+    }
     if matches!(
         change,
         PreferenceChange::Character(_)
@@ -842,9 +868,17 @@ struct TrayItems {
     click_through: MenuItem<tauri::Wry>,
 }
 
+#[cfg(target_os = "linux")]
+struct ContextMenu {
+    menu: tauri::menu::Menu<tauri::Wry>,
+    switch_character: MenuItem<tauri::Wry>,
+    pause: MenuItem<tauri::Wry>,
+}
+
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
-    let click_through = app.state::<Desktop>().click_through.load(Ordering::Relaxed);
+    let desktop = app.state::<Desktop>();
+    let click_through = desktop.click_through.load(Ordering::Relaxed);
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
     let items = TrayItems {
         visibility: item("visibility", "隐藏桌宠")?,
@@ -860,9 +894,28 @@ fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
         .text("quit", "退出")
         .build()?;
     #[cfg(target_os = "linux")]
-    let _ = app.state::<Desktop>().context_menu.set(menu.clone());
+    {
+        let character = desktop.file.lock().unwrap().saved.preferences.character;
+        let switch_character = item("switch-character", switch_character_label(character))?;
+        let pause = item("pause-input", "暂停键鼠响应")?;
+        let context_menu = MenuBuilder::new(app)
+            .text("settings", "设置…")
+            .separator()
+            .items(&[&switch_character])
+            .text("visibility", "隐藏桌宠")
+            .items(&[&pause])
+            .text("click-through", "开启鼠标穿透")
+            .separator()
+            .text("quit", "退出")
+            .build()?;
+        let _ = desktop.context_menu.set(ContextMenu {
+            menu: context_menu,
+            switch_character,
+            pause,
+        });
+    }
     tray.set_menu(Some(menu))?;
-    let _ = app.state::<Desktop>().tray_items.set(items);
+    let _ = desktop.tray_items.set(items);
     tray.on_menu_event(handle_menu_event);
     Ok(())
 }
@@ -872,6 +925,8 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     let desktop = app.state::<Desktop>();
     let action = match event.id().as_ref() {
         "settings" => MenuAction::Settings,
+        #[cfg(target_os = "linux")]
+        "switch-character" => MenuAction::SwitchCharacter,
         "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
         "visibility" => MenuAction::Show,
         "pause-input" if desktop.paused.load(Ordering::Relaxed) => MenuAction::Resume,
@@ -914,10 +969,11 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum MenuAction {
     Settings,
+    SwitchCharacter,
     Hide,
     Show,
     Pause,
@@ -945,8 +1001,19 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
         }
         return Ok(());
     }
-    let window = app.get_webview_window("main").ok_or("找不到桌宠窗口")?;
     let desktop = app.state::<Desktop>();
+    if matches!(action, MenuAction::SwitchCharacter) {
+        let next = desktop
+            .file
+            .lock()
+            .unwrap()
+            .saved
+            .preferences
+            .character
+            .other();
+        return set_pet_preference(app.clone(), desktop, PreferenceChange::Character(next));
+    }
+    let window = app.get_webview_window("main").ok_or("找不到桌宠窗口")?;
     let apply = || -> tauri::Result<()> {
         match action {
             MenuAction::Settings => {
@@ -957,20 +1024,25 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                     }
                 });
             }
+            MenuAction::SwitchCharacter => unreachable!(),
             MenuAction::Hide | MenuAction::Show => {
                 set_visible(&window, &desktop, matches!(action, MenuAction::Show))?;
             }
             MenuAction::Pause | MenuAction::Resume => {
                 let paused = matches!(action, MenuAction::Pause);
+                let label = if paused {
+                    "恢复键鼠响应"
+                } else {
+                    "暂停键鼠响应"
+                };
                 desktop.paused.store(paused, Ordering::Relaxed);
                 let _ = window.emit("pet-input-enabled", desktop.input_enabled());
-                #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                 if let Some(items) = desktop.tray_items.get() {
-                    items.pause.set_text(if paused {
-                        "恢复键鼠响应"
-                    } else {
-                        "暂停键鼠响应"
-                    })?;
+                    items.pause.set_text(label)?;
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(context_menu) = desktop.context_menu.get() {
+                    context_menu.pause.set_text(label)?;
                 }
             }
             MenuAction::EnablePassThrough | MenuAction::DisablePassThrough => {
@@ -1095,8 +1167,7 @@ pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String
     }
     let desktop = window.state::<Desktop>();
     // Retain the GTK menu in application state after this command returns.
-    // Sharing it with the tray also keeps toggle labels consistent.
-    let menu = desktop.context_menu.get().ok_or("找不到桌宠菜单")?;
+    let menu = &desktop.context_menu.get().ok_or("找不到桌宠菜单")?.menu;
     window
         .popup_menu_at(menu, tauri::LogicalPosition::new(x, y))
         .map_err(|error| error.to_string())
@@ -1266,5 +1337,14 @@ mod tests {
             normalize_pass_through_cursor(150.0, 250.0, 100.0, 200.0, 0.0, 100.0),
             None
         );
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn switches_character_and_deserializes_menu_action() {
+        assert_eq!(Character::一二.other(), Character::布布);
+        assert_eq!(Character::布布.other(), Character::一二);
+        let action: MenuAction = serde_json::from_str("\"switchCharacter\"").unwrap();
+        assert_eq!(action, MenuAction::SwitchCharacter);
     }
 }

@@ -217,4 +217,10 @@ form.addEventListener('change', (event) => {
   saving = saving.then(() => savePreference(change));
 });
 
+void tauri?.window.getCurrentWindow().listen<PetPreferences>('pet-preferences', ({ payload }) => {
+  for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"][name="character"]')) {
+    input.checked = input.value === payload.character;
+  }
+}).catch(console.error);
+
 void loadSettings();
