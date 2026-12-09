@@ -936,6 +936,7 @@ fn setup_context_menu(app: &App) -> tauri::Result<()> {
     let exclusive_interact = item("interact-exclusive", exclusive_interact_label(character))?;
     let eat_menu = SubmenuBuilder::new(app, "吃点啥")
         .text("interact-noodle", "吃泡面")
+        .text("interact-drumstick", "吃鸡腿")
         .build()?;
     let drink_menu = SubmenuBuilder::new(app, "喝点啥")
         .text("interact-tea", "喝热茶")
@@ -981,6 +982,7 @@ fn menu_action_for_id(
         "settings" => MenuAction::Settings,
         "switch-character" => MenuAction::SwitchCharacter,
         "interact-noodle" => MenuAction::Interact(PetInteraction::Noodle),
+        "interact-drumstick" => MenuAction::Interact(PetInteraction::Drumstick),
         "interact-tea" => MenuAction::Interact(PetInteraction::Tea),
         "interact-boba" => MenuAction::Interact(PetInteraction::Boba),
         "interact-stretch" => MenuAction::Interact(PetInteraction::Stretch),
@@ -1133,6 +1135,7 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
 #[serde(rename_all = "camelCase")]
 pub enum PetInteraction {
     Noodle,
+    Drumstick,
     Tea,
     Boba,
     Stretch,
@@ -1638,6 +1641,8 @@ mod tests {
         assert_eq!(interact, MenuAction::Interact(PetInteraction::NosePick));
         let noodle: MenuAction = serde_json::from_str("{\"interact\":\"noodle\"}").unwrap();
         assert_eq!(noodle, MenuAction::Interact(PetInteraction::Noodle));
+        let drumstick: MenuAction = serde_json::from_str("{\"interact\":\"drumstick\"}").unwrap();
+        assert_eq!(drumstick, MenuAction::Interact(PetInteraction::Drumstick));
         assert_eq!(
             serde_json::to_string(&PetInteraction::Makeup).unwrap(),
             "\"makeup\""
@@ -1697,6 +1702,10 @@ mod tests {
         assert_eq!(
             menu_action_for_id("interact-noodle", true, false, false, Character::一二),
             Some(MenuAction::Interact(PetInteraction::Noodle))
+        );
+        assert_eq!(
+            menu_action_for_id("interact-drumstick", true, false, false, Character::一二),
+            Some(MenuAction::Interact(PetInteraction::Drumstick))
         );
         assert_eq!(
             menu_action_for_id("interact-tea", true, false, false, Character::一二),
