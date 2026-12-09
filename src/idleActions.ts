@@ -682,6 +682,8 @@ export function drawPhoneAndPaws(
   ctx: CanvasRenderingContext2D,
   character: Character,
   pose: PhonePose,
+  torsoDx: number,
+  torsoDy: number,
   bearToScene: DOMMatrix,
 ): void {
   if (pose.phoneLift <= 0.005) return;
@@ -733,7 +735,7 @@ export function drawPhoneAndPaws(
   ctx.ellipse(0, 0, 9.2, 13.5, 0, 0, Math.PI * 2);
   ctx.fillStyle = fur;
   ctx.fill();
-  ctx.lineWidth = 3.5;
+  ctx.lineWidth = outlineWidth;
   ctx.stroke();
   ctx.restore();
 
@@ -741,22 +743,22 @@ export function drawPhoneAndPaws(
 
   const gripX = baseX + Math.cos(rot) * (pw / 2 - 2) - Math.sin(rot) * 2.5;
   const gripY = baseY + Math.sin(rot) * (pw / 2 - 2) + Math.cos(rot) * 2.5 - pose.thumbShift * 0.55;
-  const shX = 169;
-  const shY = 155 + pose.hunch * 3 + (1 - pose.phoneLift) * 14;
+  // 胳膊根锚在躯干右肩轮廓内侧并顺延到键盘后沿下方，保留外侧顺滑肩线，避免端头悬空或填色外溢。
+  const liftDrop = (1 - pose.phoneLift) * 14;
+  const shTopX = 160.5 + torsoDx;
+  const shTopY = 161.5 + torsoDy + liftDrop;
+  const shBotX = 158 + torsoDx;
+  const shBotY = shTopY + 14;
 
   const rightArm = new Path2D();
-  rightArm.moveTo(shX, shY);
-  rightArm.bezierCurveTo(shX - 11, shY - 1, gripX + 12, gripY - 11, gripX + 2, gripY - 10.5);
+  rightArm.moveTo(shTopX, shTopY);
+  rightArm.bezierCurveTo(shTopX - 6, shTopY - 8, gripX + 13, gripY - 11.5, gripX + 2, gripY - 10.5);
   rightArm.bezierCurveTo(gripX - 8.5, gripY - 9.5, gripX - 9, gripY + 11, gripX + 2, gripY + 12);
-  rightArm.bezierCurveTo(gripX + 14, gripY + 12.5, shX - 6, shY + 21, shX + 3, shY + 19);
-
-  const rightArmFill = new Path2D(rightArm);
-  rightArmFill.lineTo(shX + 6, shY + 5);
-  rightArmFill.closePath();
+  rightArm.bezierCurveTo(gripX + 12, gripY + 12.5, shBotX - 8, shBotY - 1, shBotX, shBotY);
 
   ctx.fillStyle = fur;
-  ctx.fill(rightArmFill);
-  ctx.lineWidth = 3.5;
+  ctx.fill(rightArm);
+  ctx.lineWidth = outlineWidth;
   ctx.stroke(rightArm);
   ctx.restore();
 }

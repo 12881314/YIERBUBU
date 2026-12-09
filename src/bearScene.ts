@@ -475,7 +475,6 @@ function shoulderUnderHead(shoulder: Point, control: Point, overlap: number): Po
 
 function drawTorso(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, neckLift: number, overlap: number,
-  rightArmFade = 1,
 ): Path2D {
   const { armpit } = left;
   const edge = new Path2D();
@@ -486,10 +485,8 @@ function drawTorso(
     const x = 240 - right.armpit.x;
     const y = right.armpit.y;
     edge.bezierCurveTo(165, 196, x + 1, y + 7, x, y);
-  } else if (rightArmFade <= 0.01) {
-    edge.bezierCurveTo(156, 192, 162, 168, 159, 145);
   } else {
-    const rest = (1 - (left.reach - left.mouseReach)) * rightArmFade;
+    const rest = 1 - (left.reach - left.mouseReach);
     const shoulder = { x: 157, y: 145 };
     const shoulderControl = { x: 173 - 6 * rest, y: 148 + 2 * rest };
     edge.bezierCurveTo(155, 191, 158 - 8 * rest, 177 + 9 * rest, 158 - 11 * rest, 164 + 16 * rest);
@@ -871,9 +868,9 @@ export function drawBearScene(
       const torso = drawSleepTorsoAndLeftArm(ctx, sleep);
       localBodies?.push(torso);
     } else {
-      const restFade = phone ? 1 - phone.pawBlend : 1;
-      const torso = drawTorso(ctx, left, right, neckLift, shoulderOverlap, restFade);
+      const torso = drawTorso(ctx, left, right, neckLift, shoulderOverlap);
       localBodies?.push(torso);
+      const restFade = phone ? pawFree : 1;
       if (restFade > 0.01) {
         ctx.save();
         ctx.globalAlpha *= restFade;
@@ -983,7 +980,7 @@ export function drawBearScene(
     drawScoopingFish(ctx, character, chair.scoop);
   }
   if (phone) {
-    drawPhoneAndPaws(ctx, character, phone, bearToScene);
+    drawPhoneAndPaws(ctx, character, phone, torsoDx, torsoDy, bearToScene);
   } else if (tea) {
     drawTeaMugAndArms(ctx, character, tea, bearToScene);
   } else if (boba) {
