@@ -57,6 +57,7 @@
 - 玩手机 / 喝热茶 / 喝珍珠奶茶 / 打瞌睡：`src/idleActions.ts`
 - 吃泡面：`src/noodle.ts`（纯 Canvas 2D 矢量、零 WebP、零离屏 canvas）
 - 吃鸡腿：`src/drumstick.ts`（纯 Canvas 2D 矢量、零 WebP、零离屏 canvas）
+- 揉脸：`src/cheekRub.ts`、`src/cheekRubMotion.ts`（纯 Canvas 2D 矢量、零 WebP、零离屏 canvas）
 - 布布抠鼻屎：`src/nosePick.ts`
 - 吹口哨：`src/whistle.ts`（2026-12-06 完成改造，提交 `748340d`）
 - 转椅 + 坐姿身体零件：`src/swivelChair.ts`、`src/chairLimbs.ts`（2026-12-06 完成改造，提交 `748340d`）

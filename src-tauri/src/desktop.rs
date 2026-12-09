@@ -1094,6 +1094,7 @@ fn setup_context_menu(app: &App) -> tauri::Result<()> {
         .text("interact-boba", "喝珍珠奶茶")
         .build()?;
     let do_menu = SubmenuBuilder::new(app, "做点啥")
+        .text("interact-cheek-rub", "揉脸")
         .text("interact-stretch", "伸懒腰")
         .text("interact-whistle", "吹口哨")
         .items(&[&exclusive_interact])
@@ -1136,6 +1137,7 @@ fn menu_action_for_id(
         "interact-drumstick" => MenuAction::Interact(PetInteraction::Drumstick),
         "interact-tea" => MenuAction::Interact(PetInteraction::Tea),
         "interact-boba" => MenuAction::Interact(PetInteraction::Boba),
+        "interact-cheek-rub" => MenuAction::Interact(PetInteraction::CheekRub),
         "interact-stretch" => MenuAction::Interact(PetInteraction::Stretch),
         "interact-whistle" => MenuAction::Interact(PetInteraction::Whistle),
         "interact-exclusive" => match character {
@@ -1299,6 +1301,7 @@ pub enum PetInteraction {
     Drumstick,
     Tea,
     Boba,
+    CheekRub,
     Stretch,
     Whistle,
     Makeup,
@@ -2283,6 +2286,12 @@ mod tests {
         assert_eq!(noodle, MenuAction::Interact(PetInteraction::Noodle));
         let drumstick: MenuAction = serde_json::from_str("{\"interact\":\"drumstick\"}").unwrap();
         assert_eq!(drumstick, MenuAction::Interact(PetInteraction::Drumstick));
+        let cheek_rub: MenuAction = serde_json::from_str("{\"interact\":\"cheekRub\"}").unwrap();
+        assert_eq!(cheek_rub, MenuAction::Interact(PetInteraction::CheekRub));
+        assert_eq!(
+            serde_json::to_string(&PetInteraction::CheekRub).unwrap(),
+            "\"cheekRub\""
+        );
         assert_eq!(
             serde_json::to_string(&PetInteraction::Makeup).unwrap(),
             "\"makeup\""
@@ -2354,6 +2363,10 @@ mod tests {
         assert_eq!(
             menu_action_for_id("interact-boba", true, false, false, Character::一二),
             Some(MenuAction::Interact(PetInteraction::Boba))
+        );
+        assert_eq!(
+            menu_action_for_id("interact-cheek-rub", true, false, false, Character::一二),
+            Some(MenuAction::Interact(PetInteraction::CheekRub))
         );
         assert_eq!(
             menu_action_for_id("interact-stretch", true, false, false, Character::一二),

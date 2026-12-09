@@ -27,6 +27,8 @@ import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { noodleDurationMs } from './noodle';
 import { drumstickDurationMs } from './drumstick';
+import { drawCheekRubFrame } from './cheekRub';
+import { cheekRubDurationMs } from './cheekRubMotion';
 import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import {
   addCanvasKeyProjection, clearCanvasKeyProjections, clearDomKeyProjections, drawCanvasKeyProjections,
@@ -125,6 +127,7 @@ const shortIdleActions = {
   boba: { durationMs: bobaDurationMs, weight: 2 },
   noodle: { durationMs: noodleDurationMs, weight: 0 },
   drumstick: { durationMs: drumstickDurationMs, weight: 0 },
+  cheekRub: { durationMs: cheekRubDurationMs, weight: 2 },
   stretch: { durationMs: stretchDurationMs, weight: 2 },
   whistle: { durationMs: whistleDurationMs, weight: 1 },
   makeup: {
@@ -171,6 +174,7 @@ const idleDescriptions: Record<IdleKind, string> = {
   boba: '正在喝珍珠奶茶',
   noodle: '正在吃泡面',
   drumstick: '正在吃鸡腿',
+  cheekRub: '正在揉脸',
   stretch: '正在伸懒腰',
   whistle: '正在吹口哨',
   makeup: '正在补妆',
@@ -730,6 +734,10 @@ async function startBearScene(
     fishingFrameVisible = amount >= fishingHandoff;
     if (deskIdle?.kind === 'makeup') {
       headHitArea = drawMakeupFrame(ctx, workstation, deskIdle.pose);
+      return;
+    }
+    if (deskIdle?.kind === 'cheekRub') {
+      headHitArea = drawCheekRubFrame(ctx, workstation, character, deskIdle.pose);
       return;
     }
     if (deskIdle?.kind === 'stretch') {

@@ -8,6 +8,7 @@ import { makeupExitPoseAt, makeupPoseAt, type MakeupPose } from './makeupMotion'
 import { nosePickExitPoseAt, nosePickPoseAt, type NosePickPose } from './nosePick';
 import { noodleEnterMs, noodleExitPoseAt, noodlePoseAt, type NoodlePose } from './noodle';
 import { drumstickEnterMs, drumstickExitPoseAt, drumstickPoseAt, type DrumstickPose } from './drumstick';
+import { cheekRubEnterMs, cheekRubExitPoseAt, cheekRubPoseAt, type CheekRubPose } from './cheekRubMotion';
 
 type DeskIdleKind = DeskIdlePose['kind'];
 export type IdleKind = 'fishing' | DeskIdleKind;
@@ -41,6 +42,7 @@ export const deskIdleEnterMs: Record<DeskIdleKind, number> = {
   boba: bobaEnterMs,
   noodle: noodleEnterMs,
   drumstick: drumstickEnterMs,
+  cheekRub: cheekRubEnterMs,
   stretch: stretchEnterMs,
   whistle: whistleEnterMs,
   makeup: 0, // 补妆按图集的帧时间推进。
@@ -132,6 +134,7 @@ export type BearIdlePose =
   | { kind: 'sleep'; pose: SleepPose };
 
 export type DeskIdlePose = BearIdlePose
+  | { kind: 'cheekRub'; pose: CheekRubPose }
   | { kind: 'stretch'; pose: StretchPose }
   | { kind: 'makeup'; pose: MakeupPose };
 
@@ -637,6 +640,7 @@ export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, character:
   if (kind === 'boba') return { kind: 'boba', pose: bobaPoseAt(elapsedMs) };
   if (kind === 'noodle') return { kind: 'noodle', pose: noodlePoseAt(elapsedMs) };
   if (kind === 'drumstick') return { kind: 'drumstick', pose: drumstickPoseAt(elapsedMs) };
+  if (kind === 'cheekRub') return { kind: 'cheekRub', pose: cheekRubPoseAt(elapsedMs) };
   if (kind === 'stretch') return { kind: 'stretch', pose: stretchPoseAt(character, elapsedMs) };
   if (kind === 'whistle') {
     const pose = whistlePoseAt(elapsedMs);
@@ -673,6 +677,10 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
   if (from.kind === 'drumstick') {
     const pose = drumstickExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'drumstick', pose } : null;
+  }
+  if (from.kind === 'cheekRub') {
+    const pose = cheekRubExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'cheekRub', pose } : null;
   }
   if (from.kind === 'stretch') {
     const pose = stretchExitPoseAt(from.pose, exitElapsedMs);
