@@ -214,11 +214,32 @@ h2 {
 
 #macos-input-status,
 #linux-input-status,
+#autostart-status,
 #game-mode-active,
 #game-mode-status {
   margin: 0 0 8px;
   color: #725347;
   font-size: 13px;
+}
+
+.sub-option {
+  margin: 0 0 2px 4px;
+  padding-left: 12px;
+  border-left: 2px solid #e3d4cd;
+}
+
+.sub-option .switch-row {
+  padding: 6px 0;
+  color: #5e4136;
+  font-size: 14px;
+}
+
+#autostart-status:empty {
+  margin: 0;
+}
+
+#autostart-status[data-tone="error"] {
+  color: #9c322e;
 }
 
 #game-mode .switch-row { padding: 0 0 6px; }

@@ -58,7 +58,11 @@
             <div id="macos-over-fullscreen" hidden>
               <label class="switch-row">在全屏应用上方显示（隐藏程序坞图标）<input type="checkbox" name="overFullscreen"></label>
             </div>
-            <label class="switch-row">开机自启动<input type="checkbox" name="autostart"></label>
+            <label class="switch-row">开机自启动<input type="checkbox" id="autostart"></label>
+            <div id="autostart-game-mode-row" class="sub-option" hidden>
+              <label class="switch-row">以游戏模式自启动<input type="checkbox" id="autostart-game-mode"></label>
+            </div>
+            <p id="autostart-status" role="status"></p>
           </section>
           <section id="game-mode" aria-labelledby="game-mode-label" hidden>
             <div class="switch-row">

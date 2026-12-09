@@ -19,6 +19,7 @@ use tauri::{
 };
 #[cfg(target_os = "linux")]
 use tauri::menu::SubmenuBuilder;
+#[cfg(not(windows))]
 use tauri_plugin_autostart::ManagerExt;
 
 #[cfg(target_os = "macos")]
@@ -112,7 +113,6 @@ pub enum PreferenceChange {
     DevicesFacePet(bool),
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
-    Autostart(bool),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
 }
@@ -293,6 +293,14 @@ pub struct PassThroughCursor {
     y: f64,
 }
 
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutostartState {
+    pub enabled: bool,
+    #[cfg(windows)]
+    pub game_mode: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PetSettings {
@@ -300,6 +308,8 @@ pub struct PetSettings {
     preferences: Preferences,
     input_enabled: bool,
     autostart: bool,
+    #[cfg(windows)]
+    autostart_game_mode: bool,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pass_through_cursor: Option<PassThroughCursor>,
     #[cfg(windows)]
@@ -318,6 +328,8 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
     let pass_through_cursor = app
         .get_webview_window("main")
         .and_then(|window| current_pass_through_cursor(&window, &desktop));
+    #[cfg(windows)]
+    let autostart_state = crate::windows_autostart::current_state();
     #[cfg(target_os = "macos")]
     let macos_input = {
         let paused = desktop.file.lock().unwrap().saved.macos_input_paused;
@@ -329,7 +341,12 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
         app_version: app.package_info().version.to_string(),
         preferences: desktop.file.lock().unwrap().saved.preferences,
         input_enabled: desktop.input_enabled(),
+        #[cfg(windows)]
+        autostart: autostart_state.enabled,
+        #[cfg(not(windows))]
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        #[cfg(windows)]
+        autostart_game_mode: autostart_state.game_mode,
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         pass_through_cursor,
         #[cfg(windows)]
@@ -343,6 +360,59 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
             .try_state::<crate::pet_input::linux::PetInput>()
             .map(|input| input.status())
             .unwrap_or(crate::pet_input::linux::InputStatus::Unavailable),
+    }
+}
+
+#[tauri::command]
+pub async fn set_autostart(
+    window: WebviewWindow,
+    enabled: bool,
+    game_mode: bool,
+) -> Result<AutostartState, String> {
+    if window.label() != "settings" {
+        return Err("请从桌宠设置调整开机自启动。".into());
+    }
+    #[cfg(windows)]
+    {
+        static UPDATING: AtomicBool = AtomicBool::new(false);
+        if UPDATING.swap(true, Ordering::Relaxed) {
+            return Err("正在更新开机自启动设置，请稍候。".into());
+        }
+        struct ResetGuard;
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                UPDATING.store(false, Ordering::Relaxed);
+            }
+        }
+        let _guard = ResetGuard;
+        let owner = window.hwnd().unwrap_or_default().0 as isize;
+        let state = async_runtime::spawn_blocking(move || {
+            crate::windows_autostart::apply(
+                windows::Win32::Foundation::HWND(owner as *mut _),
+                enabled,
+                game_mode,
+            )
+        })
+        .await
+        .map_err(|error| format!("无法更新开机自启动：{error}"))??;
+        Ok(AutostartState {
+            enabled: state.enabled,
+            game_mode: state.game_mode,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = game_mode;
+        let manager = window.app_handle().autolaunch();
+        let result = if enabled {
+            manager.enable()
+        } else {
+            manager.disable()
+        };
+        result.map_err(|error| error.to_string())?;
+        Ok(AutostartState {
+            enabled: manager.is_enabled().unwrap_or(enabled),
+        })
     }
 }
 
@@ -400,15 +470,6 @@ pub fn set_pet_preference(
                 .set_always_on_top(value)
                 .map_err(|error| error.to_string())?;
         }
-        PreferenceChange::Autostart(enabled) => {
-            let manager = app.autolaunch();
-            let result = if enabled {
-                manager.enable()
-            } else {
-                manager.disable()
-            };
-            return result.map_err(|error| error.to_string());
-        }
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(enabled) => {
             set_over_fullscreen(&app, enabled).map_err(|error| error.to_string())?;
@@ -436,7 +497,6 @@ pub fn set_pet_preference(
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
-        PreferenceChange::Autostart(_) => unreachable!(),
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
@@ -765,6 +825,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(error) => eprintln!("failed to start Windows background input: {error}"),
     }
+    #[cfg(windows)]
+    crate::windows_autostart::sync_elevated_task_path_if_needed();
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
     if let Ok(position) = window.outer_position() {

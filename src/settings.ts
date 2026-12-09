@@ -2,6 +2,7 @@ import './settings.css';
 import {
   formatVersion,
   tauri,
+  type AutostartState,
   type LinuxInputStatus,
   type MacosInputStatus,
   type ManualCheckResult,
@@ -27,6 +28,10 @@ const ranges = (['scale', 'opacity'] as const).map((kind) => ({
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
+const autostartInput = document.querySelector<HTMLInputElement>('#autostart')!;
+const autostartGameModeRow = document.querySelector<HTMLDivElement>('#autostart-game-mode-row')!;
+const autostartGameModeInput = document.querySelector<HTMLInputElement>('#autostart-game-mode')!;
+const autostartStatus = document.querySelector<HTMLParagraphElement>('#autostart-status')!;
 const gameMode = document.querySelector<HTMLElement>('#game-mode')!;
 const gameModeAction = document.querySelector<HTMLButtonElement>('#game-mode-action')!;
 const gameModeActive = document.querySelector<HTMLSpanElement>('#game-mode-active')!;
@@ -55,6 +60,10 @@ const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: stri
 let macosInputState: MacosInputStatus | undefined;
 let macosInputUpdating = false;
 let macosInputRefreshPending = false;
+let autostartEnabled = false;
+let autostartGameMode: boolean | undefined;
+let autostartUpdating = false;
+let currentGameMode = false;
 let updateChecking = false;
 let saving = Promise.resolve();
 
@@ -117,7 +126,24 @@ function displayPercentage(input: HTMLInputElement, output: HTMLOutputElement): 
   input.setAttribute('aria-valuetext', label);
 }
 
-function displayPreferences(preferences: PetPreferences, autostart: boolean, overFullscreen?: boolean): void {
+function displayAutostart(enabled: boolean, gameModeState: boolean | undefined): void {
+  autostartEnabled = enabled;
+  autostartGameMode = gameModeState;
+  autostartInput.checked = enabled;
+  autostartGameModeRow.hidden = gameModeState === undefined || !enabled;
+  autostartGameModeInput.checked = gameModeState === true;
+}
+
+function showAutostartStatus(message: string, tone?: 'error'): void {
+  autostartStatus.textContent = message;
+  if (tone) {
+    autostartStatus.dataset.tone = tone;
+  } else {
+    delete autostartStatus.dataset.tone;
+  }
+}
+
+function displayPreferences(preferences: PetPreferences, overFullscreen?: boolean): void {
   for (const { kind, input, output } of ranges) {
     input.value = String(preferences[kind]);
     displayPercentage(input, output);
@@ -128,8 +154,11 @@ function displayPreferences(preferences: PetPreferences, autostart: boolean, ove
   updateModeSelect.value = isUpdateMode(preferences.updateMode) ? preferences.updateMode : 'manual';
   macosOverFullscreen.hidden = overFullscreen === undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
-    if (input.name === 'autostart' || input.name === 'overFullscreen') {
-      input.checked = (input.name === 'autostart' ? autostart : overFullscreen) === true;
+    if (input === autostartInput || input === autostartGameModeInput) {
+      continue;
+    }
+    if (input.name === 'overFullscreen') {
+      input.checked = overFullscreen === true;
       continue;
     }
     const value = preferences[input.name as keyof PetPreferences];
@@ -149,10 +178,20 @@ async function loadSettings(): Promise<void> {
     return;
   }
   try {
-    const { appVersion, preferences, autostart, gameMode: gameModeEnabled, macosInput, overFullscreen, linuxInput } =
-      await tauri.core.invoke<PetSettings>('get_pet_settings');
+    const {
+      appVersion,
+      preferences,
+      autostart,
+      autostartGameMode: autostartGameModeEnabled,
+      gameMode: gameModeEnabled,
+      macosInput,
+      overFullscreen,
+      linuxInput,
+    } = await tauri.core.invoke<PetSettings>('get_pet_settings');
     appVersionLabel.textContent = `当前版本 ${formatVersion(appVersion)}`;
-    displayPreferences(preferences, autostart, overFullscreen);
+    currentGameMode = gameModeEnabled === true;
+    displayPreferences(preferences, overFullscreen);
+    displayAutostart(autostart, autostartGameModeEnabled);
     displayMacosInput(macosInput);
     gameMode.hidden = gameModeEnabled === undefined;
     gameModeAction.hidden = gameModeEnabled === true;
@@ -249,11 +288,52 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
       return { kind: 'alwaysOnTop', value: input.checked };
     case 'keyProjection':
       return { kind: 'keyProjection', value: input.checked };
-    case 'autostart':
     case 'overFullscreen':
       return { kind: input.name, value: input.checked };
   }
 }
+
+async function updateAutostart(enabled: boolean, gameModeRequested: boolean): Promise<void> {
+  if (!tauri || autostartUpdating) {
+    displayAutostart(autostartEnabled, autostartGameMode);
+    return;
+  }
+  autostartUpdating = true;
+  autostartInput.disabled = true;
+  autostartGameModeInput.disabled = true;
+  const mayRequestElevation =
+    autostartGameMode !== undefined &&
+    !currentGameMode &&
+    (gameModeRequested || autostartGameMode === true);
+  showAutostartStatus(mayRequestElevation ? '正在请求 Windows 管理员权限…' : '');
+  try {
+    const result = await tauri.core.invoke<AutostartState>('set_autostart', {
+      enabled,
+      gameMode: gameModeRequested,
+    });
+    displayAutostart(result.enabled, result.gameMode);
+    showAutostartStatus('');
+    status.hidden = true;
+  } catch (error) {
+    displayAutostart(autostartEnabled, autostartGameMode);
+    showAutostartStatus(
+      typeof error === 'string' ? error : '更新开机自启动失败，请重试。',
+      'error',
+    );
+  } finally {
+    autostartUpdating = false;
+    autostartInput.disabled = false;
+    autostartGameModeInput.disabled = false;
+  }
+}
+
+autostartInput.addEventListener('change', () => {
+  void updateAutostart(autostartInput.checked, false);
+});
+
+autostartGameModeInput.addEventListener('change', () => {
+  void updateAutostart(true, autostartGameModeInput.checked);
+});
 
 async function savePreference(change: PreferenceChange): Promise<boolean> {
   try {
