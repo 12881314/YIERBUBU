@@ -30,6 +30,8 @@ const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 #[cfg(any(windows, target_os = "macos"))]
 const PET_MENU_ROOT_WIDTH: f64 = 180.0;
+#[cfg(windows)]
+const WEBVIEW_SUSPEND_DELAY: Duration = Duration::from_millis(80);
 #[cfg(target_os = "macos")]
 const MACOS_SETTINGS_HEIGHT: f64 = 768.0;
 
@@ -184,9 +186,15 @@ pub struct Desktop {
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     tray_items: OnceLock<TrayItems>,
     #[cfg(any(windows, target_os = "macos"))]
+    pet_menu_window: Mutex<()>,
+    #[cfg(any(windows, target_os = "macos"))]
     pet_menu_expand_left: AtomicBool,
+    #[cfg(any(windows, target_os = "macos"))]
+    pet_menu_focused: AtomicBool,
     #[cfg(target_os = "linux")]
     context_menu: OnceLock<ContextMenu>,
+    #[cfg(windows)]
+    pending_suspend: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Desktop {
@@ -618,9 +626,15 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         tray_items: OnceLock::new(),
         #[cfg(any(windows, target_os = "macos"))]
+        pet_menu_window: Mutex::new(()),
+        #[cfg(any(windows, target_os = "macos"))]
         pet_menu_expand_left: AtomicBool::new(false),
+        #[cfg(any(windows, target_os = "macos"))]
+        pet_menu_focused: AtomicBool::new(false),
         #[cfg(target_os = "linux")]
         context_menu: OnceLock::new(),
+        #[cfg(windows)]
+        pending_suspend: Mutex::new(None),
     });
 
     let size = app.state::<Desktop>().size(initial.scale);
@@ -676,28 +690,12 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     {
         let tray = app.tray_by_id("pet-tray").expect("Linux tray is configured");
-        // Tray menu handlers receive window context-menu events too. Register
-        // just once so toggle actions are not applied twice.
         setup_tray(app, &tray)?;
     }
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        let config = app
-            .config()
-            .app
-            .windows
-            .iter()
-            .find(|w| w.label == "pet-menu")
-            .expect("pet menu config");
-        let builder = WebviewWindowBuilder::from_config(app, config)?;
-        #[cfg(windows)]
-        let builder = builder.owner(&window)?;
-        #[cfg(target_os = "macos")]
-        let builder = builder.visible_on_all_workspaces(true);
-        let menu_window = builder.build()?;
-        #[cfg(windows)]
-        clear_window_border(&menu_window);
-    }
+    #[cfg(target_os = "linux")]
+    setup_context_menu(app)?;
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    app.on_menu_event(handle_menu_event);
     #[cfg(target_os = "macos")]
     if macos_over_fullscreen {
         set_over_fullscreen(app.handle(), true)?;
@@ -878,6 +876,10 @@ pub fn flush_settings(app: &AppHandle) {
         if let Some(task) = desktop.pass_through_hover.lock().unwrap().take() {
             task.abort();
         }
+        #[cfg(windows)]
+        if let Some(task) = desktop.pending_suspend.lock().unwrap().take() {
+            task.abort();
+        }
         let mut file = desktop.file.lock().unwrap();
         if file.pending_save.take().is_some() {
             if let Err(error) = file.save() {
@@ -920,104 +922,202 @@ fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
         .separator()
         .text("quit", "退出")
         .build()?;
-    #[cfg(target_os = "linux")]
-    {
-        let character = desktop.file.lock().unwrap().saved.preferences.character;
-        let switch_character = item("switch-character", switch_character_label(character))?;
-        let exclusive_interact =
-            item("interact-exclusive", exclusive_interact_label(character))?;
-        let eat_menu = SubmenuBuilder::new(app, "吃点啥")
-            .text("interact-noodle", "吃泡面")
-            .build()?;
-        let drink_menu = SubmenuBuilder::new(app, "喝点啥")
-            .text("interact-tea", "喝热茶")
-            .text("interact-boba", "喝珍珠奶茶")
-            .build()?;
-        let do_menu = SubmenuBuilder::new(app, "做点啥")
-            .text("interact-stretch", "伸懒腰")
-            .text("interact-whistle", "吹口哨")
-            .items(&[&exclusive_interact])
-            .build()?;
-        let interact_menu = SubmenuBuilder::new(app, "互动")
-            .items(&[&eat_menu, &drink_menu, &do_menu])
-            .build()?;
-        let pause = item("pause-input", "暂停键鼠响应")?;
-        let context_menu = MenuBuilder::new(app)
-            .text("settings", "设置…")
-            .separator()
-            .items(&[&switch_character, &interact_menu])
-            .text("visibility", "隐藏桌宠")
-            .items(&[&pause])
-            .text("click-through", "开启鼠标穿透")
-            .separator()
-            .text("quit", "退出")
-            .build()?;
-        let _ = desktop.context_menu.set(ContextMenu {
-            menu: context_menu,
-            switch_character,
-            exclusive_interact,
-            pause,
-        });
-    }
     tray.set_menu(Some(menu))?;
     let _ = desktop.tray_items.set(items);
-    tray.on_menu_event(handle_menu_event);
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn setup_context_menu(app: &App) -> tauri::Result<()> {
+    let desktop = app.state::<Desktop>();
+    let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
+    let character = desktop.file.lock().unwrap().saved.preferences.character;
+    let switch_character = item("switch-character", switch_character_label(character))?;
+    let exclusive_interact = item("interact-exclusive", exclusive_interact_label(character))?;
+    let eat_menu = SubmenuBuilder::new(app, "吃点啥")
+        .text("interact-noodle", "吃泡面")
+        .build()?;
+    let drink_menu = SubmenuBuilder::new(app, "喝点啥")
+        .text("interact-tea", "喝热茶")
+        .text("interact-boba", "喝珍珠奶茶")
+        .build()?;
+    let do_menu = SubmenuBuilder::new(app, "做点啥")
+        .text("interact-stretch", "伸懒腰")
+        .text("interact-whistle", "吹口哨")
+        .items(&[&exclusive_interact])
+        .build()?;
+    let interact_menu = SubmenuBuilder::new(app, "互动")
+        .items(&[&eat_menu, &drink_menu, &do_menu])
+        .build()?;
+    let pause = item("pause-input", "暂停键鼠响应")?;
+    let context_menu = MenuBuilder::new(app)
+        .text("settings", "设置…")
+        .separator()
+        .items(&[&switch_character, &interact_menu])
+        .text("visibility", "隐藏桌宠")
+        .items(&[&pause])
+        .text("click-through", "开启鼠标穿透")
+        .separator()
+        .text("quit", "退出")
+        .build()?;
+    let _ = desktop.context_menu.set(ContextMenu {
+        menu: context_menu,
+        switch_character,
+        exclusive_interact,
+        pause,
+    });
+    Ok(())
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn menu_action_for_id(
+    id: &str,
+    visible: bool,
+    paused: bool,
+    click_through: bool,
+    character: Character,
+) -> Option<MenuAction> {
+    Some(match id {
+        "settings" => MenuAction::Settings,
+        "switch-character" => MenuAction::SwitchCharacter,
+        "interact-noodle" => MenuAction::Interact(PetInteraction::Noodle),
+        "interact-tea" => MenuAction::Interact(PetInteraction::Tea),
+        "interact-boba" => MenuAction::Interact(PetInteraction::Boba),
+        "interact-stretch" => MenuAction::Interact(PetInteraction::Stretch),
+        "interact-whistle" => MenuAction::Interact(PetInteraction::Whistle),
+        "interact-exclusive" => match character {
+            Character::一二 => MenuAction::Interact(PetInteraction::Makeup),
+            Character::布布 => MenuAction::Interact(PetInteraction::NosePick),
+        },
+        "visibility" if visible => MenuAction::Hide,
+        "visibility" => MenuAction::Show,
+        "pause-input" if paused => MenuAction::Resume,
+        "pause-input" => MenuAction::Pause,
+        "click-through" if click_through => MenuAction::DisablePassThrough,
+        "click-through" => MenuAction::EnablePassThrough,
+        "reset-position" => MenuAction::Reset,
+        "quit" => MenuAction::Quit,
+        _ => return None,
+    })
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     let desktop = app.state::<Desktop>();
-    let action = match event.id().as_ref() {
-        "settings" => MenuAction::Settings,
-        #[cfg(target_os = "linux")]
-        "switch-character" => MenuAction::SwitchCharacter,
-        #[cfg(target_os = "linux")]
-        "interact-noodle" => MenuAction::Interact(PetInteraction::Noodle),
-        #[cfg(target_os = "linux")]
-        "interact-tea" => MenuAction::Interact(PetInteraction::Tea),
-        #[cfg(target_os = "linux")]
-        "interact-boba" => MenuAction::Interact(PetInteraction::Boba),
-        #[cfg(target_os = "linux")]
-        "interact-stretch" => MenuAction::Interact(PetInteraction::Stretch),
-        #[cfg(target_os = "linux")]
-        "interact-whistle" => MenuAction::Interact(PetInteraction::Whistle),
-        #[cfg(target_os = "linux")]
-        "interact-exclusive" => match desktop.file.lock().unwrap().saved.preferences.character {
-            Character::一二 => MenuAction::Interact(PetInteraction::Makeup),
-            Character::布布 => MenuAction::Interact(PetInteraction::NosePick),
-        },
-        "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
-        "visibility" => MenuAction::Show,
-        "pause-input" if desktop.paused.load(Ordering::Relaxed) => MenuAction::Resume,
-        "pause-input" => MenuAction::Pause,
-        "click-through" if desktop.click_through.load(Ordering::Relaxed) => {
-            MenuAction::DisablePassThrough
-        }
-        "click-through" => MenuAction::EnablePassThrough,
-        "reset-position" => MenuAction::Reset,
-        "quit" => MenuAction::Quit,
-        _ => return,
+    let id = event.id().as_ref();
+    let character = if id == "interact-exclusive" {
+        desktop.file.lock().unwrap().saved.preferences.character
+    } else {
+        Character::default()
+    };
+    let Some(action) = menu_action_for_id(
+        id,
+        desktop.visible.load(Ordering::Relaxed),
+        desktop.paused.load(Ordering::Relaxed),
+        desktop.click_through.load(Ordering::Relaxed),
+        character,
+    ) else {
+        return;
     };
     if let Err(error) = run_menu_action(app, action) {
         eprintln!("failed to apply menu action: {error}");
     }
 }
 
+#[cfg(windows)]
+fn set_webview_suspended(window: &WebviewWindow, suspended: bool) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler,
+    };
+    use windows::core::Interface;
+
+    let app = window.app_handle().clone();
+    if let Err(error) = window.with_webview(move |webview| unsafe {
+        if suspended
+            && app
+                .try_state::<Desktop>()
+                .is_none_or(|desktop| desktop.visible.load(Ordering::Relaxed))
+        {
+            return;
+        }
+        let controller = webview.controller();
+        if suspended {
+            let _ = controller.SetIsVisible(false);
+            if let Ok(core) = controller.CoreWebView2() {
+                if let Ok(webview3) = core.cast::<ICoreWebView2_3>() {
+                    let controller_on_done = controller.clone();
+                    let webview3_on_done = webview3.clone();
+                    let app_on_done = app.clone();
+                    let handler = TrySuspendCompletedHandler::create(Box::new(
+                        move |_hr, succeeded| {
+                            if succeeded
+                                && app_on_done
+                                    .try_state::<Desktop>()
+                                    .is_some_and(|desktop| desktop.visible.load(Ordering::Relaxed))
+                            {
+                                let _ = webview3_on_done.Resume();
+                                let _ = controller_on_done.SetIsVisible(true);
+                            }
+                            Ok(())
+                        },
+                    ));
+                    let _ = webview3.TrySuspend(&handler);
+                }
+            }
+        } else {
+            if let Ok(core) = controller.CoreWebView2() {
+                if let Ok(webview3) = core.cast::<ICoreWebView2_3>() {
+                    let _ = webview3.Resume();
+                }
+            }
+            let _ = controller.SetIsVisible(true);
+        }
+    }) {
+        eprintln!("failed to toggle WebView2 suspend state: {error}");
+    }
+}
+
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> tauri::Result<()> {
+    #[cfg(windows)]
+    if let Some(task) = desktop.pending_suspend.lock().unwrap().take() {
+        task.abort();
+    }
+    desktop.visible.store(visible, Ordering::Relaxed);
     if visible {
+        #[cfg(windows)]
+        set_webview_suspended(window, false);
         window.show()?;
         if desktop.click_through.load(Ordering::Relaxed) {
             let _ = window.set_ignore_cursor_events(true);
         }
+        let _ = window.emit("pet-visible", true);
     } else {
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let app = window.app_handle().clone();
+            async_runtime::spawn_blocking(move || destroy_pet_menu(&app));
+        }
+        let _ = window.emit("pet-visible", false);
         window.hide()?;
+        #[cfg(windows)]
+        {
+            let app = window.app_handle().clone();
+            let handle = async_runtime::spawn(async move {
+                tokio::time::sleep(WEBVIEW_SUSPEND_DELAY).await;
+                if let Some(desktop) = app.try_state::<Desktop>() {
+                    if !desktop.visible.load(Ordering::Relaxed) {
+                        if let Some(main_window) = app.get_webview_window("main") {
+                            set_webview_suspended(&main_window, true);
+                        }
+                    }
+                }
+            });
+            *desktop.pending_suspend.lock().unwrap() = Some(handle);
+        }
     }
-    desktop.visible.store(visible, Ordering::Relaxed);
     sync_pass_through_hover(window.app_handle());
     let _ = window.emit("pet-input-enabled", desktop.input_enabled());
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if let Some(items) = desktop.tray_items.get() {
         items.visibility.set_text(if visible {
             "隐藏桌宠"
@@ -1060,11 +1160,21 @@ pub enum MenuAction {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String> {
+    let desktop = app.state::<Desktop>();
     if matches!(action, MenuAction::Quit) {
         static EXITING: AtomicBool = AtomicBool::new(false);
         if !EXITING.swap(true, Ordering::Relaxed) {
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                let menu_app = app.clone();
+                async_runtime::spawn_blocking(move || destroy_pet_menu(&menu_app));
+            }
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
+                if !desktop.visible.load(Ordering::Relaxed) {
+                    let _ = set_visible(&window, &desktop, true);
+                } else {
+                    let _ = window.show();
+                }
                 let _ = window.emit("pet-exit", ());
             }
             let handle = app.clone();
@@ -1075,7 +1185,6 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
         }
         return Ok(());
     }
-    let desktop = app.state::<Desktop>();
     if matches!(action, MenuAction::SwitchCharacter) {
         let next = desktop
             .file
@@ -1157,75 +1266,129 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
 
 #[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
-pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+pub async fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     if window.label() != "main" {
         return Err("请从桌宠打开菜单".into());
     }
-    let menu = window
-        .get_webview_window("pet-menu")
-        .ok_or("找不到桌宠菜单")?;
-    let place = || -> tauri::Result<()> {
-        use tauri::LogicalPosition;
-        let scale = window.scale_factor()?;
-        let origin = window.inner_position()?.to_logical::<f64>(scale);
-        let anchor = LogicalPosition::new(origin.x + x, origin.y + y);
+    async_runtime::spawn_blocking(move || show_pet_menu(&window, x, y))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
 
-        // Windows locates monitors in physical pixels; CoreGraphics uses screen points.
+#[cfg(any(windows, target_os = "macos"))]
+fn show_pet_menu(window: &WebviewWindow, x: f64, y: f64) -> tauri::Result<()> {
+    use tauri::LogicalPosition;
+
+    let app = window.app_handle();
+    let desktop = app.state::<Desktop>();
+    let _guard = desktop.pet_menu_window.lock().unwrap();
+
+    let scale = window.scale_factor()?;
+    let origin = window.inner_position()?.to_logical::<f64>(scale);
+    let anchor = LogicalPosition::new(origin.x + x, origin.y + y);
+
+    // Windows locates monitors in physical pixels; CoreGraphics uses screen points.
+    #[cfg(windows)]
+    let point = anchor.to_physical::<f64>(scale);
+    #[cfg(target_os = "macos")]
+    let point = anchor;
+
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "pet-menu")
+        .expect("pet menu config");
+
+    let mut left = point.x;
+    let mut top = point.y;
+    let mut expand_left = false;
+    if let Some(monitor) = window
+        .monitor_from_point(left, top)?
+        .or(window.current_monitor()?)
+    {
+        let area = monitor.work_area();
+        let dpi = monitor.scale_factor();
         #[cfg(windows)]
-        let point = anchor.to_physical::<f64>(scale);
+        let (start, span, size, root_width) = (
+            area.position.cast::<f64>(),
+            area.size.cast::<f64>(),
+            LogicalSize::new(config.width, config.height).to_physical::<f64>(dpi),
+            PET_MENU_ROOT_WIDTH * dpi,
+        );
         #[cfg(target_os = "macos")]
-        let point = anchor;
+        let (start, span, size, root_width) = (
+            area.position.to_logical::<f64>(dpi),
+            area.size.to_logical::<f64>(dpi),
+            LogicalSize::new(config.width, config.height),
+            PET_MENU_ROOT_WIDTH,
+        );
+        (left, expand_left) =
+            place_menu_horizontal(left, size.width, root_width, start.x, span.width);
+        top = fit_menu_axis(top, size.height, start.y, span.height);
+    }
 
-        let mut left = point.x;
-        let mut top = point.y;
-        let mut expand_left = false;
-        if let Some(monitor) = window
-            .monitor_from_point(left, top)?
-            .or(window.current_monitor()?)
-        {
-            let config = window
-                .config()
-                .app
-                .windows
-                .iter()
-                .find(|w| w.label == "pet-menu")
-                .unwrap();
-            let area = monitor.work_area();
-            let dpi = monitor.scale_factor();
-            #[cfg(windows)]
-            let (start, span, size, root_width) = (
-                area.position.cast::<f64>(),
-                area.size.cast::<f64>(),
-                LogicalSize::new(config.width, config.height).to_physical::<f64>(dpi),
-                PET_MENU_ROOT_WIDTH * dpi,
-            );
-            #[cfg(target_os = "macos")]
-            let (start, span, size, root_width) = (
-                area.position.to_logical::<f64>(dpi),
-                area.size.to_logical::<f64>(dpi),
-                LogicalSize::new(config.width, config.height),
-                PET_MENU_ROOT_WIDTH,
-            );
-            (left, expand_left) =
-                place_menu_horizontal(left, size.width, root_width, start.x, span.width);
-            top = fit_menu_axis(top, size.height, start.y, span.height);
+    desktop
+        .pet_menu_expand_left
+        .store(expand_left, Ordering::Relaxed);
+    desktop.pet_menu_focused.store(false, Ordering::Relaxed);
+
+    let menu = if let Some(existing) = app.get_webview_window("pet-menu") {
+        let _ = existing.emit("pet-menu-layout", expand_left);
+        existing
+    } else {
+        let builder = WebviewWindowBuilder::from_config(app, config)?;
+        #[cfg(windows)]
+        let builder = builder.owner(window)?;
+        #[cfg(target_os = "macos")]
+        let builder = builder.visible_on_all_workspaces(true);
+        let created = builder.build()?;
+        #[cfg(windows)]
+        clear_window_border(&created);
+        #[cfg(target_os = "macos")]
+        if desktop.file.lock().unwrap().saved.macos_over_fullscreen {
+            let _ = crate::dock_menu::set_overlay(&created, true);
         }
-        window
-            .state::<Desktop>()
-            .pet_menu_expand_left
-            .store(expand_left, Ordering::Relaxed);
-        let _ = menu.emit("pet-menu-layout", expand_left);
-        #[cfg(windows)]
-        menu.set_position(PhysicalPosition::new(
-            left.round() as i32,
-            top.round() as i32,
-        ))?;
-        #[cfg(target_os = "macos")]
-        menu.set_position(LogicalPosition::new(left, top))?;
-        menu.show()?;
-        menu.set_focus()
+        created
     };
-    place().map_err(|e| e.to_string())
+
+    #[cfg(windows)]
+    menu.set_position(PhysicalPosition::new(
+        left.round() as i32,
+        top.round() as i32,
+    ))?;
+    #[cfg(target_os = "macos")]
+    menu.set_position(LogicalPosition::new(left, top))?;
+    menu.show()?;
+    menu.set_focus()
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub fn note_pet_menu_focus(app: &AppHandle) {
+    if let Some(desktop) = app.try_state::<Desktop>() {
+        desktop.pet_menu_focused.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub fn should_destroy_pet_menu_on_blur(app: &AppHandle) -> bool {
+    app.try_state::<Desktop>()
+        .is_some_and(|desktop| desktop.pet_menu_focused.swap(false, Ordering::Relaxed))
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub fn destroy_pet_menu(app: &AppHandle) {
+    let Some(desktop) = app.try_state::<Desktop>() else {
+        return;
+    };
+    let _guard = desktop.pet_menu_window.lock().unwrap();
+    desktop.pet_menu_focused.store(false, Ordering::Relaxed);
+    if let Some(menu) = app.get_webview_window("pet-menu") {
+        let _ = menu.hide();
+        let _ = menu.destroy();
+    }
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -1261,6 +1424,46 @@ fn fit_menu_axis(anchor: f64, size: f64, start: f64, span: f64) -> f64 {
     origin.clamp(start, (end - size).max(start))
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PetMenuState {
+    paused: bool,
+    character: Character,
+    expand_left: bool,
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+pub fn pet_menu_state(desktop: State<'_, Desktop>) -> PetMenuState {
+    PetMenuState {
+        paused: desktop.paused.load(Ordering::Relaxed),
+        character: desktop.file.lock().unwrap().saved.preferences.character,
+        expand_left: desktop.pet_menu_expand_left.load(Ordering::Relaxed),
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Result<(), String> {
+    if window.label() != "pet-menu" {
+        return Err("请从桌宠菜单操作".into());
+    }
+    let app = window.app_handle().clone();
+    if let Some(desktop) = app.try_state::<Desktop>() {
+        desktop.pet_menu_focused.store(false, Ordering::Relaxed);
+    }
+    let _ = window.hide();
+    let result = if let Some(action) = action {
+        run_menu_action(&app, action)
+    } else {
+        Ok(())
+    };
+    // Destroy the on-demand WebView2/WKWebView window after dismissing so no hidden webview lingers in memory.
+    async_runtime::spawn_blocking(move || destroy_pet_menu(&app));
+    result
+}
+
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 #[tauri::command]
 pub async fn open_pet_menu(app: AppHandle) -> Result<(), String> {
@@ -1269,50 +1472,23 @@ pub async fn open_pet_menu(app: AppHandle) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
-pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+pub async fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     if window.label() != "main" {
         return Err("请从桌宠打开菜单".into());
     }
-    let desktop = window.state::<Desktop>();
-    // Retain the GTK menu in application state after this command returns.
-    let menu = &desktop.context_menu.get().ok_or("找不到桌宠菜单")?.menu;
-    window
-        .popup_menu_at(menu, tauri::LogicalPosition::new(x, y))
-        .map_err(|error| error.to_string())
-}
-
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PetMenuState {
-    paused: bool,
-    character: Character,
-    #[cfg(any(windows, target_os = "macos"))]
-    expand_left: bool,
-}
-
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-#[tauri::command]
-pub fn pet_menu_state(desktop: State<'_, Desktop>) -> PetMenuState {
-    PetMenuState {
-        paused: desktop.paused.load(Ordering::Relaxed),
-        character: desktop.file.lock().unwrap().saved.preferences.character,
-        #[cfg(any(windows, target_os = "macos"))]
-        expand_left: desktop.pet_menu_expand_left.load(Ordering::Relaxed),
-    }
-}
-
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-#[tauri::command]
-pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Result<(), String> {
-    if window.label() != "pet-menu" {
-        return Err("请从桌宠菜单操作".into());
-    }
-    window.hide().map_err(|e| e.to_string())?;
-    if let Some(action) = action {
-        run_menu_action(window.app_handle(), action)?;
-    }
-    Ok(())
+    let menu = window
+        .state::<Desktop>()
+        .context_menu
+        .get()
+        .ok_or("找不到桌宠菜单")?
+        .menu
+        .clone();
+    async_runtime::spawn_blocking(move || {
+        window.popup_menu_at(&menu, tauri::LogicalPosition::new(x, y))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -1453,7 +1629,7 @@ mod tests {
 
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     #[test]
-    fn switches_character_and_deserializes_menu_action() {
+    fn switches_character_and_round_trips_menu_action() {
         assert_eq!(Character::一二.other(), Character::布布);
         assert_eq!(Character::布布.other(), Character::一二);
         let action: MenuAction = serde_json::from_str("\"switchCharacter\"").unwrap();
@@ -1462,14 +1638,125 @@ mod tests {
         assert_eq!(interact, MenuAction::Interact(PetInteraction::NosePick));
         let noodle: MenuAction = serde_json::from_str("{\"interact\":\"noodle\"}").unwrap();
         assert_eq!(noodle, MenuAction::Interact(PetInteraction::Noodle));
+        assert_eq!(
+            serde_json::to_string(&PetInteraction::Makeup).unwrap(),
+            "\"makeup\""
+        );
     }
 
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn places_cascading_menu_within_horizontal_bounds() {
-        assert_eq!(place_menu_horizontal(200.0, 426.0, 180.0, 0.0, 1920.0), (200.0, false));
-        assert_eq!(place_menu_horizontal(1650.0, 426.0, 180.0, 0.0, 1920.0), (1404.0, true));
-        assert_eq!(place_menu_horizontal(1880.0, 426.0, 180.0, 0.0, 1920.0), (1454.0, true));
-        assert_eq!(place_menu_horizontal(-100.0, 426.0, 180.0, -1920.0, 1920.0), (-526.0, true));
+        assert_eq!(
+            place_menu_horizontal(200.0, 426.0, 180.0, 0.0, 1920.0),
+            (200.0, false)
+        );
+        assert_eq!(
+            place_menu_horizontal(1650.0, 426.0, 180.0, 0.0, 1920.0),
+            (1404.0, true)
+        );
+        assert_eq!(
+            place_menu_horizontal(1880.0, 426.0, 180.0, 0.0, 1920.0),
+            (1454.0, true)
+        );
+        assert_eq!(
+            place_menu_horizontal(-100.0, 426.0, 180.0, -1920.0, 1920.0),
+            (-526.0, true)
+        );
+        assert_eq!(fit_menu_axis(900.0, 234.0, 0.0, 1080.0), 666.0);
+        assert_eq!(fit_menu_axis(200.0, 234.0, 0.0, 1080.0), 200.0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn formats_linux_context_menu_labels() {
+        assert_eq!(switch_character_label(Character::一二), "让布布交班");
+        assert_eq!(switch_character_label(Character::布布), "让一二交班");
+        assert_eq!(exclusive_interact_label(Character::一二), "补妆");
+        assert_eq!(exclusive_interact_label(Character::布布), "抠鼻屎");
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn formats_tray_click_through_labels() {
+        assert_eq!(click_through_label(false), "开启鼠标穿透");
+        assert_eq!(click_through_label(true), "关闭鼠标穿透");
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn maps_all_native_menu_ids_to_expected_actions() {
+        assert_eq!(
+            menu_action_for_id("settings", true, false, false, Character::一二),
+            Some(MenuAction::Settings)
+        );
+        assert_eq!(
+            menu_action_for_id("switch-character", true, false, false, Character::一二),
+            Some(MenuAction::SwitchCharacter)
+        );
+        assert_eq!(
+            menu_action_for_id("interact-noodle", true, false, false, Character::一二),
+            Some(MenuAction::Interact(PetInteraction::Noodle))
+        );
+        assert_eq!(
+            menu_action_for_id("interact-tea", true, false, false, Character::一二),
+            Some(MenuAction::Interact(PetInteraction::Tea))
+        );
+        assert_eq!(
+            menu_action_for_id("interact-boba", true, false, false, Character::一二),
+            Some(MenuAction::Interact(PetInteraction::Boba))
+        );
+        assert_eq!(
+            menu_action_for_id("interact-stretch", true, false, false, Character::一二),
+            Some(MenuAction::Interact(PetInteraction::Stretch))
+        );
+        assert_eq!(
+            menu_action_for_id("interact-whistle", true, false, false, Character::一二),
+            Some(MenuAction::Interact(PetInteraction::Whistle))
+        );
+        assert_eq!(
+            menu_action_for_id("interact-exclusive", true, false, false, Character::一二),
+            Some(MenuAction::Interact(PetInteraction::Makeup))
+        );
+        assert_eq!(
+            menu_action_for_id("interact-exclusive", true, false, false, Character::布布),
+            Some(MenuAction::Interact(PetInteraction::NosePick))
+        );
+        assert_eq!(
+            menu_action_for_id("visibility", true, false, false, Character::一二),
+            Some(MenuAction::Hide)
+        );
+        assert_eq!(
+            menu_action_for_id("visibility", false, false, false, Character::一二),
+            Some(MenuAction::Show)
+        );
+        assert_eq!(
+            menu_action_for_id("pause-input", true, false, false, Character::一二),
+            Some(MenuAction::Pause)
+        );
+        assert_eq!(
+            menu_action_for_id("pause-input", true, true, false, Character::一二),
+            Some(MenuAction::Resume)
+        );
+        assert_eq!(
+            menu_action_for_id("click-through", true, false, false, Character::一二),
+            Some(MenuAction::EnablePassThrough)
+        );
+        assert_eq!(
+            menu_action_for_id("click-through", true, false, true, Character::一二),
+            Some(MenuAction::DisablePassThrough)
+        );
+        assert_eq!(
+            menu_action_for_id("reset-position", true, false, false, Character::一二),
+            Some(MenuAction::Reset)
+        );
+        assert_eq!(
+            menu_action_for_id("quit", true, false, false, Character::一二),
+            Some(MenuAction::Quit)
+        );
+        assert_eq!(
+            menu_action_for_id("unknown-id", true, false, false, Character::一二),
+            None
+        );
     }
 }

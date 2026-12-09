@@ -18,7 +18,7 @@ import {
 } from './idleActions';
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { drawEntrance, entranceMs } from './entrance';
-import { drawExit, exitMs, redrawWhenExitLoads } from './exit';
+import { drawExit, exitMs, redrawWhenExitLoads, releaseExitBuffer } from './exit';
 import { drawStretchFrame } from './stretch';
 import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
 import { whistleDurationMs } from './whistle';
@@ -28,7 +28,8 @@ import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { noodleDurationMs } from './noodle';
 import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import {
-  addCanvasKeyProjection, drawCanvasKeyProjections, showKeyProjection, type CanvasKeyProjection,
+  addCanvasKeyProjection, clearCanvasKeyProjections, clearDomKeyProjections, drawCanvasKeyProjections,
+  showKeyProjection, type CanvasKeyProjection,
 } from './keyProjection';
 import { tauri, type PassThroughCursor, type PetPreferences, type PetSettings } from './desktopApi';
 
@@ -381,7 +382,12 @@ async function startBearScene(
   let selectedCharacter = character;
   let characterSwitch: { to: Character; startedAt: number } | null = null;
   let gazeKey: KeyPlacement | undefined;
-  let entranceStartedAt: number | null = document.hidden ? null : performance.now();
+  let windowVisible = true;
+  function isHidden(): boolean {
+    return document.hidden || !windowVisible;
+  }
+
+  let entranceStartedAt: number | null = isHidden() ? null : performance.now();
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
   const mouseButtons: Record<MouseButton, MouseButtonMotion> = {
@@ -425,10 +431,10 @@ async function startBearScene(
 
   function clearKeyProjections(): void {
     if (canvasProjections.length) {
-      canvasProjections.length = 0;
-      queueMicrotask(render);
+      clearCanvasKeyProjections(canvasProjections);
+      if (!isHidden()) queueMicrotask(render);
     }
-    projectionLayer.replaceChildren();
+    clearDomKeyProjections(projectionLayer);
   }
 
   function clearMouseClickEffects(recentMs?: number): void {
@@ -571,7 +577,7 @@ async function startBearScene(
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
     idleTimerAt = Infinity;
-    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null) return;
+    if (isHidden() || entranceStartedAt !== null || exitStartedAt !== null) return;
 
     if (!activeIdle) {
       if (pendingSleep || idleExit) return;
@@ -634,7 +640,7 @@ async function startBearScene(
   }
 
   function queueNativeFrame(): void {
-    if (!tauri || !frameBuffer || !nativeFrameEnabled) return;
+    if (!tauri || !frameBuffer || !nativeFrameEnabled || isHidden()) return;
     nativeFrameDirty = true;
     if (nativeFrameTimer !== undefined || nativeFramePending) return;
 
@@ -700,7 +706,7 @@ async function startBearScene(
     };
     const fishing = fishingMotionAt(now);
     let deskIdle = currentDeskIdleAt(now);
-    if (!fishing && !deskIdle && !activeIdle && pendingSleep && !characterSwitch && !document.hidden) {
+    if (!fishing && !deskIdle && !activeIdle && pendingSleep && !characterSwitch && !isHidden()) {
       startIdle('sleep', now);
       deskIdle = currentDeskIdleAt(now);
       scheduleIdleTick(now);
@@ -812,7 +818,7 @@ async function startBearScene(
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
     idleTimerAt = Infinity;
-    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null) return;
+    if (isHidden() || entranceStartedAt !== null || exitStartedAt !== null) return;
 
     const now = performance.now();
     if (activeIdle === null) {
@@ -846,7 +852,7 @@ async function startBearScene(
   }
 
   function triggerInteraction(kind: ShortIdleKind): void {
-    if (exitStartedAt !== null || document.hidden || characterSwitch) return;
+    if (exitStartedAt !== null || isHidden() || characterSwitch) return;
     const action = shortIdleActions[kind];
     if ('ready' in action && !action.ready(character)) return;
     const now = performance.now();
@@ -1008,6 +1014,10 @@ async function startBearScene(
 
   function animate(time: number): void {
     frameId = null;
+    if (isHidden() && exitStartedAt === null) {
+      previousTime = 0;
+      return;
+    }
     const seconds = previousTime === 0 ? 1 / 60 : Math.min((time - previousTime) / 1_000, 0.05);
     previousTime = time;
     let keysMoving = false;
@@ -1037,14 +1047,16 @@ async function startBearScene(
     }
 
     const handsMoving = updateScene(seconds);
-    const idleEntering = !document.hidden && activeIdle !== null
+    const idleEntering = !isHidden() && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (canvasProjections.length || mouseClickEffects.length || keysMoving || mouseButtonsMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (!isHidden() && (canvasProjections.length || mouseClickEffects.length || keysMoving || mouseButtonsMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null)
+      || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
       previousTime = 0;
-      if (!activeIdle && !idleExit && !pendingSleep) scheduleIdleTick(performance.now());
+      if (exitStartedAt !== null && performance.now() - exitStartedAt >= exitMs) releaseExitBuffer();
+      if (!isHidden() && !activeIdle && !idleExit && !pendingSleep) scheduleIdleTick(performance.now());
     }
   }
 
@@ -1053,14 +1065,16 @@ async function startBearScene(
     frameId = null;
     previousTime = 0;
     updateScene(0, true);
-    const idleEntering = !document.hidden && activeIdle !== null
+    const idleEntering = !isHidden() && activeIdle !== null
       && performance.now() - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (canvasProjections.length || mouseClickEffects.length || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null) {
+    if ((!isHidden() && (canvasProjections.length || mouseClickEffects.length || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null))
+      || exitStartedAt !== null) {
       scheduleMotion();
     }
   }
 
   function scheduleMotion(): void {
+    if (isHidden() && exitStartedAt === null) return;
     if (frameId === null) frameId = requestAnimationFrame(animate);
   }
 
@@ -1512,9 +1526,14 @@ async function startBearScene(
       passThroughCursor = payload;
       syncPassThroughHover(true);
     });
+    void petWindow.listen<boolean>('pet-visible', ({ payload }) => {
+      if (windowVisible === payload) return;
+      windowVisible = payload;
+      syncVisibility();
+    });
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
       if (payload.kind === 'reset') nativeMouse = false;
-      if (!inputEnabled || document.hidden || exitStartedAt !== null) return;
+      if (!inputEnabled || isHidden() || exitStartedAt !== null) return;
       if (payload.kind !== 'reset') recordActivity();
       if (isManualInteractionActive()) return;
       if (payload.kind === 'mouse') {
@@ -1541,6 +1560,7 @@ async function startBearScene(
     });
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
+      windowVisible = true;
       endEntrance();
       wakeFromIdle(true);
       stopCheekPinch(true);
@@ -1554,16 +1574,32 @@ async function startBearScene(
     });
     window.addEventListener('focus', () => resetInput(false));
   }
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
+  function syncVisibility(): void {
+    if (isHidden()) {
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+        frameId = null;
+      }
+      previousTime = 0;
+      window.clearTimeout(idleTimer);
+      idleTimer = undefined;
+      idleTimerAt = Infinity;
+      window.clearTimeout(nativeFrameTimer);
+      nativeFrameTimer = undefined;
+      nativeFrameDirty = false;
       endEntrance();
       stopCheekPinch(true);
       resetInput(true, true);
       clearKeyProjections();
       clearMouseClickEffects();
+      releaseExitBuffer();
+      return;
     }
+    render();
     updateIdleScene();
-  });
+    if (characterSwitch || idleExit || pendingSleep || exitStartedAt !== null) scheduleMotion();
+  }
+  document.addEventListener('visibilitychange', syncVisibility);
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);
   redrawWhenExitLoads(render);

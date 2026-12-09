@@ -142,22 +142,32 @@ function applyExpand(left: boolean) {
   document.documentElement.dataset.expand = left ? 'left' : 'right';
 }
 
+let closing = false;
+if (tauri) stage.style.visibility = 'hidden';
+
 async function refresh() {
   if (!tauri) return;
-  const { paused, character, expandLeft: left } = await tauri.core.invoke<PetMenuState>('pet_menu_state');
-  applyCharacter(character);
-  if (left !== undefined) applyExpand(left);
-  pause.textContent = paused ? '恢复键鼠响应' : '暂停键鼠响应';
-  pause.dataset.action = paused ? 'resume' : 'pause';
+  try {
+    const { paused, character, expandLeft: left } = await tauri.core.invoke<PetMenuState>('pet_menu_state');
+    applyCharacter(character);
+    if (left !== undefined) applyExpand(left);
+    pause.textContent = paused ? '恢复键鼠响应' : '暂停键鼠响应';
+    pause.dataset.action = paused ? 'resume' : 'pause';
+  } finally {
+    stage.style.visibility = '';
+  }
 }
 
 function opened() {
+  closing = false;
   closeSubmenus();
   menuItems(rootMenu)[0]?.focus({ preventScroll: true });
   void refresh().catch(console.error);
 }
 
 function dismiss(action?: MenuActionPayload) {
+  if (closing) return;
+  closing = true;
   closeSubmenus();
   void tauri?.core.invoke('close_pet_menu', { action: action ?? null }).catch(console.error);
 }

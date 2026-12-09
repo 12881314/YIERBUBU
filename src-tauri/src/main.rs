@@ -42,22 +42,27 @@ fn main() {
             linux_presentation::present_pet_frame,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
-            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            #[cfg(any(windows, target_os = "macos"))]
             desktop::pet_menu_state,
-            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            #[cfg(any(windows, target_os = "macos"))]
             desktop::close_pet_menu,
             #[cfg(target_os = "macos")]
             desktop::set_macos_input,
         ])
         .on_window_event(|window, event| {
+            #[cfg(any(windows, target_os = "macos"))]
             if window.label() == "pet-menu" {
                 match event {
-                    tauri::WindowEvent::CloseRequested { api, .. } => {
-                        api.prevent_close();
-                        let _ = window.hide();
+                    tauri::WindowEvent::Focused(true) => {
+                        desktop::note_pet_menu_focus(window.app_handle());
                     }
                     tauri::WindowEvent::Focused(false) => {
-                        let _ = window.hide();
+                        if desktop::should_destroy_pet_menu_on_blur(window.app_handle()) {
+                            let app = window.app_handle().clone();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                desktop::destroy_pet_menu(&app);
+                            });
+                        }
                     }
                     _ => {}
                 }
