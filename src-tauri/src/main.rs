@@ -131,6 +131,8 @@ fn main() {
         }
         if matches!(event, tauri::RunEvent::Exit) {
             #[cfg(windows)]
+            desktop::shutdown_windows_topmost(app);
+            #[cfg(windows)]
             if let Some(input) = app.try_state::<pet_input::PetInput>() {
                 input.stop();
             }
