@@ -25,6 +25,7 @@ import { whistleDurationMs } from './whistle';
 import { drawMakeupFrame } from './makeup';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
+import { noodleDurationMs } from './noodle';
 import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import {
   addCanvasKeyProjection, drawCanvasKeyProjections, showKeyProjection, type CanvasKeyProjection,
@@ -120,6 +121,7 @@ type LongIdleKind = 'fishing' | 'phone';
 const shortIdleActions = {
   tea: { durationMs: teaDurationMs, weight: 2 },
   boba: { durationMs: bobaDurationMs, weight: 2 },
+  noodle: { durationMs: noodleDurationMs, weight: 0 },
   stretch: { durationMs: stretchDurationMs, weight: 2 },
   whistle: { durationMs: whistleDurationMs, weight: 1 },
   makeup: {
@@ -134,14 +136,14 @@ const shortIdleActions = {
 type ShortIdleKind = keyof typeof shortIdleActions;
 const shortIdleKinds = Object.keys(shortIdleActions) as ShortIdleKind[];
 
-function isShortIdle(kind: IdleKind): kind is ShortIdleKind {
+function isShortIdle(kind: string): kind is ShortIdleKind {
   return Object.hasOwn(shortIdleActions, kind);
 }
 
 function pickShortIdle(character: Character): ShortIdleKind {
   const available = shortIdleKinds.filter(kind => {
     const action = shortIdleActions[kind];
-    return !('ready' in action) || action.ready(character);
+    return action.weight > 0 && (!('ready' in action) || action.ready(character));
   });
   let draw = Math.random() * available.reduce((total, kind) => total + shortIdleActions[kind].weight, 0);
   for (const kind of available) {
@@ -157,13 +159,14 @@ function randomShortIdleDelay(): number {
 
 type IdleExit =
   | { kind: 'fishing'; at: number; elapsedMs: number }
-  | { kind: 'desk'; at: number; from: DeskIdlePose };
+  | { kind: 'desk'; at: number; from: DeskIdlePose; manual?: boolean };
 
 const idleDescriptions: Record<IdleKind, string> = {
   fishing: '正在摸鱼',
   phone: '正在偷偷玩手机',
   tea: '正在喝热茶',
   boba: '正在喝珍珠奶茶',
+  noodle: '正在吃泡面',
   stretch: '正在伸懒腰',
   whistle: '正在吹口哨',
   makeup: '正在补妆',
@@ -409,7 +412,7 @@ async function startBearScene(
   let sweat: { startedAt: number; lastPressAt: number } | null = null;
   let sweatIdleTimer: number | undefined;
   let lastActivityAt = performance.now();
-  let activeIdle: { kind: IdleKind; startedAt: number } | null = null;
+  let activeIdle: { kind: IdleKind; startedAt: number; manual?: boolean } | null = null;
   let idleExit: IdleExit | null = null;
   let pendingSleep = false;
   let lastLongIdle: LongIdleKind | null = null;
@@ -531,8 +534,8 @@ async function startBearScene(
     return Math.min(lastActivityAt + idleDelayMs, nextShortIdleAt()) - now;
   }
 
-  function startIdle(kind: IdleKind, now: number): void {
-    activeIdle = { kind, startedAt: now };
+  function startIdle(kind: IdleKind, now: number, manual = false): void {
+    activeIdle = manual ? { kind, startedAt: now, manual: true } : { kind, startedAt: now };
     pendingSleep = false;
     clearKeyProjections();
     clearMouseClickEffects();
@@ -540,15 +543,16 @@ async function startBearScene(
     status.textContent = `${character}${idleDescriptions[kind]}`;
   }
 
-  function beginIdleExit(now: number, queueSleep = false): void {
+  function beginIdleExit(now: number, queueSleep = false, keepManual = true): void {
     if (!activeIdle) return;
     const elapsedMs = now - activeIdle.startedAt;
+    const manual = keepManual && Boolean(activeIdle.manual);
     if (isShortIdle(activeIdle.kind)) lastShortIdleEndedAt = now;
     if (activeIdle.kind === 'fishing') {
       idleExit = { kind: 'fishing', at: now, elapsedMs };
     } else {
       const from = deskIdlePoseAt(activeIdle.kind, elapsedMs, character);
-      idleExit = from ? { kind: 'desk', at: now, from } : null;
+      idleExit = from ? { kind: 'desk', at: now, from, ...(manual ? { manual: true } : {}) } : null;
     }
     const previousText = `${character}${idleDescriptions[activeIdle.kind]}`;
     activeIdle = null;
@@ -837,16 +841,37 @@ async function startBearScene(
     scheduleIdleTick(now);
   }
 
+  function isManualInteractionActive(): boolean {
+    return Boolean(activeIdle?.manual || (idleExit?.kind === 'desk' && idleExit.manual));
+  }
+
+  function triggerInteraction(kind: ShortIdleKind): void {
+    if (exitStartedAt !== null || document.hidden || characterSwitch) return;
+    const action = shortIdleActions[kind];
+    if ('ready' in action && !action.ready(character)) return;
+    const now = performance.now();
+    endEntrance(now);
+    stopCheekPinch(true);
+    resetInput(true, true);
+    idleExit = null;
+    lastActivityAt = now;
+    startIdle(kind, now, true);
+    render();
+    scheduleIdleTick(now);
+    scheduleMotion();
+  }
+
   function recordActivity(): void {
     if (inputEnabled) wakeFromIdle();
   }
 
-  function wakeFromIdle(): void {
+  function wakeFromIdle(force = false): void {
     const now = performance.now();
     lastActivityAt = now;
+    if (!force && isManualInteractionActive()) return;
     pendingSleep = false;
     if (activeIdle !== null) {
-      beginIdleExit(now);
+      beginIdleExit(now, false, false);
       scheduleIdleTick(now);
       scheduleMotion();
       return;
@@ -859,7 +884,7 @@ async function startBearScene(
   function selectCharacter(next: Character): void {
     if (selectedCharacter === next) return;
     endEntrance();
-    wakeFromIdle();
+    wakeFromIdle(true);
     if (stopHeadRub()) scheduleMotion();
     if (stopCheekPinch(true)) scheduleMotion();
     finishKeyTap(false);
@@ -1131,6 +1156,7 @@ async function startBearScene(
   window.addEventListener('keydown', (event) => {
     if (!inputEnabled || exitStartedAt !== null) return;
     recordActivity();
+    if (isManualInteractionActive()) return;
     if (event.target instanceof Element && header.contains(event.target)
       && (event.code === 'Space' || event.code === 'Enter' || event.code.startsWith('Arrow'))) return;
     const key = keyForCode(event.code, workstation.keyboardLayout);
@@ -1204,6 +1230,7 @@ async function startBearScene(
   window.addEventListener('pointermove', (event) => {
     if (event.pointerType !== 'mouse' || !inputEnabled) return;
     recordActivity();
+    if (isManualInteractionActive()) return;
     if (cheekPinchGesture?.pointerId === event.pointerId) {
       if ((event.buttons & 1) === 0) {
         if (stopCheekPinch()) scheduleMotion();
@@ -1341,7 +1368,7 @@ async function startBearScene(
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || (event.ctrlKey && navigator.platform.startsWith('Mac')) || exitStartedAt !== null) return;
-    if (!inputEnabled) {
+    if (!inputEnabled || isManualInteractionActive()) {
       if (event.isPrimary) startPetDragging();
       return;
     }
@@ -1402,7 +1429,7 @@ async function startBearScene(
   window.addEventListener('pointercancel', endPointer);
   window.addEventListener('pointerdown', (event) => {
     recordActivity();
-    if (nativeMouse || event.pointerType !== 'mouse' || !inputEnabled || exitStartedAt !== null) return;
+    if (nativeMouse || event.pointerType !== 'mouse' || !inputEnabled || exitStartedAt !== null || isManualInteractionActive()) return;
     if (event.target instanceof Element && header.contains(event.target)) return;
     if (cheekPinchGesture || headRubGesture || pendingKeyTap || inputs.has(`pointer:${event.pointerId}`)) return;
     if (petWindow && event.button === 0 && event.target === canvas) return;
@@ -1489,6 +1516,7 @@ async function startBearScene(
       if (payload.kind === 'reset') nativeMouse = false;
       if (!inputEnabled || document.hidden || exitStartedAt !== null) return;
       if (payload.kind !== 'reset') recordActivity();
+      if (isManualInteractionActive()) return;
       if (payload.kind === 'mouse') {
         nativeMouse = true;
         moveMouse(payload.dx, payload.dy);
@@ -1508,10 +1536,13 @@ async function startBearScene(
         }
       }
     });
+    void petWindow.listen<string>('pet-interact', ({ payload }) => {
+      if (isShortIdle(payload)) triggerInteraction(payload);
+    });
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
       endEntrance();
-      wakeFromIdle();
+      wakeFromIdle(true);
       stopCheekPinch(true);
       resetInput(true, true);
       clearKeyProjections();

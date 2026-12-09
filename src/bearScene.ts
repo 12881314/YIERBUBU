@@ -14,6 +14,7 @@ import {
 import { clamp, clipAboveKeyboard, mix, oval, smoothStep } from './drawUtils';
 import { drawWhistleEye, drawWhistleMouth, drawWhistleNotes } from './whistle';
 import { drawNosePickEye, drawNosePickMouth, drawNosePickPaw } from './nosePick';
+import { drawNoodleCupAndArms, drawNoodleEye, drawNoodleTorso } from './noodle';
 
 export const scene = { width: 600, height: 500 };
 
@@ -125,6 +126,22 @@ const bubuHeadSegments = [
 ];
 export const sideHead = makeHeadPaths(sideHeadSegments);
 export const bubuHead = makeHeadPaths(bubuHeadSegments);
+
+function puffHeadCheeks(base: readonly number[][], puff: number): HeadPaths {
+  if (puff <= 0.003) return base === sideHeadSegments ? sideHead : bubuHead;
+  const lx = puff * 2.5;
+  const rx = puff * 1.8;
+  const ly = puff * 0.7;
+  const segs = base.map((seg, i) => {
+    if (i === 0) return [seg[0] - lx * 0.35, seg[1] + ly * 0.3];
+    if (i === 1) return [seg[0] - lx, seg[1] + ly, seg[2] - lx * 1.15, seg[3] + ly * 0.5, seg[4] - lx * 0.25, seg[5]];
+    if (i === 5) return [seg[0], seg[1], seg[2] + rx * 0.25, seg[3], seg[4] + rx * 0.45, seg[5] + ly * 0.2];
+    if (i === 6) return [seg[0] + rx * 1.15, seg[1] + ly * 0.5, seg[2] + rx, seg[3] + ly, seg[4] + rx * 0.25, seg[5] + ly * 0.3];
+    if (i === 8) return [seg[0], seg[1], seg[2] - lx * 0.2, seg[3] + ly * 0.2, seg[4] - lx * 0.35, seg[5] + ly * 0.3];
+    return seg;
+  });
+  return makeHeadPaths(segs);
+}
 
 export function bubuHeadWhileRubbing(amount: number): HeadPaths {
   if (amount === 0) return bubuHead;
@@ -304,12 +321,13 @@ function drawHead(
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
   const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
+  const noodle = deskIdle?.kind === 'noodle' ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const whistle = deskIdle?.kind === 'whistle' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' && deskIdle.pose.expression > 0.003 ? deskIdle.pose : null;
   const idleDx = phone ? phone.hunch * 1.4 + phone.headExtraX : tea ? tea.headDx : boba ? boba.headDx : sleep ? sleep.headDx : 0;
   const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : boba ? boba.headDy
-    : sleep ? sleep.headDy : whistle?.headRise ?? 0;
+    : noodle ? noodle.headNod * 1.2 : sleep ? sleep.headDy : whistle?.headRise ?? 0;
   const idleRot = phone ? phone.hunch * 0.02 + phone.headExtraRot : tea ? tea.headRot : boba ? boba.headRot : sleep ? sleep.headRot : 0;
   const idleScaleX = phone ? 1 - phone.headSquash : boba ? boba.headSquashX : sleep ? sleep.headSquashX : 1;
   const idleScaleY = phone ? 1 + phone.headSquash : boba ? boba.headSquashY : sleep ? sleep.headSquashY : 1;
@@ -327,7 +345,9 @@ function drawHead(
   ctx.save();
   ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
   const isBubu = character === '布布';
-  const paths = centered ? bubuHead : isBubu ? bubuHeadWhileRubbing(rub.amount) : sideHead;
+  const paths = centered ? bubuHead
+    : noodle && noodle.cheekPuff > 0.003 ? puffHeadCheeks(isBubu ? bubuHeadSegments : sideHeadSegments, noodle.cheekPuff)
+    : isBubu ? bubuHeadWhileRubbing(rub.amount) : sideHead;
   const { outline } = paths;
   const bubuLeftEarX = mix(66, 67, rub.amount);
   const hitPath = centered ? frontHeadHitArea
@@ -342,13 +362,16 @@ function drawHead(
   const leftEarY = mirrored ? 50 : 35;
   const rightEarX = mix(centered ? 175 : nearEarX, mirrored ? 159 : 187, gather) + 2 * align;
   const rightEarY = mix(40, mirrored ? 35 : 50, gather) + 2 * align;
+  const noodleEarL = noodle ? noodle.earLift * 2.5 : 0;
+  const noodleEarR = noodle ? noodle.earLift * 1.7 : 0;
+  const noodleEarTilt = noodle ? noodle.earLift * 0.055 : 0;
   if (isBubu) {
-    drawBubuEar(ctx, mix(centered ? 69 : bubuLeftEarX, leftEarX, gather), -0.32, mix(40, leftEarY, gather));
-    drawBubuEar(ctx, rightEarX, centered ? 0.32 : nearEarTilt, rightEarY);
+    drawBubuEar(ctx, mix(centered ? 69 : bubuLeftEarX, leftEarX, gather) - noodleEarL * 0.25, -0.32 - noodleEarTilt, mix(40, leftEarY, gather) - noodleEarL);
+    drawBubuEar(ctx, rightEarX + noodleEarR * 0.2, (centered ? 0.32 : nearEarTilt) + noodleEarTilt, rightEarY - noodleEarR);
   } else {
     ctx.fillStyle = ink;
-    oval(ctx, mix(centered ? 69 : 67, leftEarX, gather), mix(41, leftEarY, gather), centered ? 15.6 : 15.2, 15.8, -0.32);
-    if (centered) oval(ctx, rightEarX, rightEarY + 1, 15.6, 15.8, 0.32);
+    oval(ctx, mix(centered ? 69 : 67, leftEarX, gather) - noodleEarL * 0.25, mix(41, leftEarY, gather) - noodleEarL, centered ? 15.6 : 15.2, 15.8, -0.32 - noodleEarTilt);
+    if (centered) oval(ctx, rightEarX + noodleEarR * 0.2, rightEarY + 1 - noodleEarR, 15.6, 15.8, 0.32 + noodleEarTilt);
   }
 
   ctx.fillStyle = colors[character].fur;
@@ -358,7 +381,7 @@ function drawHead(
   ctx.fillStyle = colors[character].blush;
   const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : sleep ? sleep.sleepPose * 2.2 : 0;
   const idleBlushX = (phone ? phone.gazeX * 0.18 : 0) + (gazeOffset?.x ?? 0) * 0.18;
-  const bobaBlushIn = boba ? boba.suck * 1.4 : 0;
+  const bobaBlushIn = boba ? boba.suck * 1.4 : noodle ? -noodle.cheekPuff * 1.35 : 0;
   const blushDrop = (lookingDown ? 2.5 : 0) + idleBlushDrop;
   const rubFaceY = rub.y * 0.045;
   const leftBlush = centered ? { x: 72.5, y: 129.5 + blushDrop } : {
@@ -376,7 +399,12 @@ function drawHead(
   ctx.restore();
   if (isBubu) {
     ctx.save();
-    if (!centered) ctx.clip(gather > 0 ? makeEarClip(rightEarX, rightEarY) : bubuHeadStrokeClip, 'evenodd');
+    if (!centered) {
+      ctx.clip(
+        gather > 0 || noodleEarR > 0.01 ? makeEarClip(rightEarX + noodleEarR * 0.2, rightEarY - noodleEarR) : bubuHeadStrokeClip,
+        'evenodd',
+      );
+    }
     ctx.stroke(paths.cheeks);
     // 下巴描边保持同一宽度，进入胸口或手臂的部分由身体轮廓裁掉。
     if (!sleep || sleep.pawFold < 0.7) {
@@ -395,7 +423,7 @@ function drawHead(
   }
 
   ctx.fillStyle = ink;
-  if (!isBubu && !centered) oval(ctx, rightEarX, rightEarY, 16.6, 16.1, 0.35);
+  if (!isBubu && !centered) oval(ctx, rightEarX + noodleEarR * 0.2, rightEarY - noodleEarR, 16.6, 16.1, 0.35 + noodleEarTilt);
   if (rub.amount < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - rub.amount;
@@ -425,6 +453,9 @@ function drawHead(
     } else if (boba) {
       drawBobaEye(ctx, 84.5, centered ? 109 : 108.5, boba.blink, boba.suck);
       drawBobaEye(ctx, 137.5, centered ? 109 : 109.5, boba.blink, boba.suck);
+    } else if (noodle) {
+      drawNoodleEye(ctx, 84.5, centered ? 109 : 108.5, noodle.blink);
+      drawNoodleEye(ctx, 137.5, centered ? 109 : 109.5, noodle.blink);
     } else {
       oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
       oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
@@ -444,7 +475,7 @@ function drawHead(
       drawSleepMouth(ctx, sleep.sleepMouth, sleep.mouthScale);
     } else if (tea) {
       drawTeaMouth(ctx, tea.mouthMode, tea.mouthBlend, smile);
-    } else if (!boba || boba.mouthLatch < 0.5) {
+    } else if ((!boba || boba.mouthLatch < 0.5) && (!noodle || noodle.mouthLatch < 0.45)) {
       ctx.stroke(smile);
     }
     ctx.restore();
@@ -785,9 +816,10 @@ export function drawBearScene(
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
   const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
+  const noodle = deskIdle?.kind === 'noodle' ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' ? deskIdle.pose : null;
-  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : sleep ? sleep.pawFold : 0;
+  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : noodle ? noodle.armReach : sleep ? sleep.pawFold : 0;
   const pawFree = 1 - idleBusy;
   const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
   // 抠鼻的爪子收回来时，画面右侧的爪子才逐渐接过按键。
@@ -863,11 +895,21 @@ export function drawBearScene(
     ctx.save();
     ctx.globalAlpha *= 1 - seatBlend;
     if (torsoDx !== 0 || torsoDy !== 0) ctx.translate(torsoDx, torsoDy);
-    const localBodies: Path2D[] | undefined = character === '布布' || (character === '一二' && rub.amount > 0)
+    const localBodies: Path2D[] | undefined = character === '布布' || (character === '一二' && (rub.amount > 0 || noodle !== null))
       ? [] : undefined;
     if (sleep && sleep.pawFold > 0.005) {
       const torso = drawSleepTorsoAndLeftArm(ctx, sleep);
       localBodies?.push(torso);
+    } else if (noodle && noodle.armReach > 0.005) {
+      const torso = drawNoodleTorso(ctx, noodle.armReach);
+      localBodies?.push(torso);
+      const idleLeftFade = 1 - smoothStep(noodle.armReach / 0.42);
+      if (idleLeftFade > 0.01) {
+        ctx.save();
+        ctx.globalAlpha *= idleLeftFade;
+        drawPaws(ctx, left, right, false, shoulderOverlap, localBodies);
+        ctx.restore();
+      }
     } else {
       const torso = drawTorso(ctx, left, right, neckLift, shoulderOverlap);
       localBodies?.push(torso);
@@ -909,7 +951,7 @@ export function drawBearScene(
   const collarVis = sleep ? 1 - smoothStep((sleep.sleepPose - 0.55) / 0.30) : 1;
   if (character === '一二' && collarVis > 0.01) {
     ctx.save();
-    if (rub.amount > 0 && bodyPaths) {
+    if ((rub.amount > 0 || noodle !== null) && bodyPaths) {
       const collarClip = new Path2D();
       for (const path of bodyPaths) collarClip.addPath(path);
       ctx.clip(collarClip);
@@ -986,6 +1028,8 @@ export function drawBearScene(
     drawTeaMugAndArms(ctx, character, tea, bearToScene);
   } else if (boba) {
     drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene);
+  } else if (noodle) {
+    drawNoodleCupAndArms(ctx, character, noodle, head.transform, bearToScene);
   } else if (sleep) {
     drawRightFoldedForearm(ctx, character, sleep, torsoDx, torsoDy, bearToScene);
     // 用原头轮廓在颈肩交界处精准重描右脸颊下沿，避免右脸边缘露白点或双线。

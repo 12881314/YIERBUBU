@@ -17,6 +17,8 @@ use tauri::{
     menu::{MenuBuilder, MenuItem},
     tray::TrayIcon,
 };
+#[cfg(target_os = "linux")]
+use tauri::menu::SubmenuBuilder;
 use tauri_plugin_autostart::ManagerExt;
 
 #[cfg(target_os = "macos")]
@@ -26,6 +28,8 @@ const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
+#[cfg(any(windows, target_os = "macos"))]
+const PET_MENU_ROOT_WIDTH: f64 = 180.0;
 #[cfg(target_os = "macos")]
 const MACOS_SETTINGS_HEIGHT: f64 = 768.0;
 
@@ -179,6 +183,8 @@ pub struct Desktop {
     settings_focused: AtomicBool,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     tray_items: OnceLock<TrayItems>,
+    #[cfg(any(windows, target_os = "macos"))]
+    pet_menu_expand_left: AtomicBool,
     #[cfg(target_os = "linux")]
     context_menu: OnceLock<ContextMenu>,
 }
@@ -215,6 +221,14 @@ fn switch_character_label(character: Character) -> &'static str {
     match character {
         Character::一二 => "让布布交班",
         Character::布布 => "让一二交班",
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn exclusive_interact_label(character: Character) -> &'static str {
+    match character {
+        Character::一二 => "补妆",
+        Character::布布 => "抠鼻屎",
     }
 }
 
@@ -395,6 +409,9 @@ pub fn set_pet_preference(
             let _ = context_menu
                 .switch_character
                 .set_text(switch_character_label(value));
+            let _ = context_menu
+                .exclusive_interact
+                .set_text(exclusive_interact_label(value));
         }
     }
     if matches!(
@@ -505,6 +522,26 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
 }
 
 #[cfg(windows)]
+fn clear_window_border(window: &WebviewWindow) {
+    if let Ok(hwnd) = window.hwnd() {
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+        };
+        let color = DWMWA_COLOR_NONE;
+        // Windows 11 can draw a DWM border even on an undecorated window.
+        // Older versions ignore this attribute.
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                std::ptr::from_ref(&color).cast(),
+                std::mem::size_of_val(&color) as u32,
+            )
+        };
+    }
+}
+
+#[cfg(windows)]
 fn tray_owner(tray: &TrayIcon) -> tauri::Result<windows::Win32::Foundation::HWND> {
     let owner = tray.with_inner_tray_icon(|icon| icon.window_handle() as usize)?;
     Ok(windows::Win32::Foundation::HWND(owner as *mut _))
@@ -580,6 +617,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         settings_focused: AtomicBool::new(false),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         tray_items: OnceLock::new(),
+        #[cfg(any(windows, target_os = "macos"))]
+        pet_menu_expand_left: AtomicBool::new(false),
         #[cfg(target_os = "linux")]
         context_menu: OnceLock::new(),
     });
@@ -618,22 +657,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     #[cfg(windows)]
-    if let Ok(hwnd) = window.hwnd() {
-        use windows::Win32::Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
-        };
-        let color = DWMWA_COLOR_NONE;
-        // Windows 11 can draw a DWM border even on an undecorated pet window.
-        // Older versions ignore this attribute.
-        let _ = unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_BORDER_COLOR,
-                std::ptr::from_ref(&color).cast(),
-                std::mem::size_of_val(&color) as u32,
-            )
-        };
-    }
+    clear_window_border(&window);
     let result = match position {
         Some(position) if position_is_reachable(&window, position, size) => {
             window.set_position(PhysicalPosition::new(position.x, position.y))
@@ -670,7 +694,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let builder = builder.owner(&window)?;
         #[cfg(target_os = "macos")]
         let builder = builder.visible_on_all_workspaces(true);
-        builder.build()?;
+        let menu_window = builder.build()?;
+        #[cfg(windows)]
+        clear_window_border(&menu_window);
     }
     #[cfg(target_os = "macos")]
     if macos_over_fullscreen {
@@ -872,6 +898,7 @@ struct TrayItems {
 struct ContextMenu {
     menu: tauri::menu::Menu<tauri::Wry>,
     switch_character: MenuItem<tauri::Wry>,
+    exclusive_interact: MenuItem<tauri::Wry>,
     pause: MenuItem<tauri::Wry>,
 }
 
@@ -897,11 +924,28 @@ fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
     {
         let character = desktop.file.lock().unwrap().saved.preferences.character;
         let switch_character = item("switch-character", switch_character_label(character))?;
+        let exclusive_interact =
+            item("interact-exclusive", exclusive_interact_label(character))?;
+        let eat_menu = SubmenuBuilder::new(app, "吃点啥")
+            .text("interact-noodle", "吃泡面")
+            .build()?;
+        let drink_menu = SubmenuBuilder::new(app, "喝点啥")
+            .text("interact-tea", "喝热茶")
+            .text("interact-boba", "喝珍珠奶茶")
+            .build()?;
+        let do_menu = SubmenuBuilder::new(app, "做点啥")
+            .text("interact-stretch", "伸懒腰")
+            .text("interact-whistle", "吹口哨")
+            .items(&[&exclusive_interact])
+            .build()?;
+        let interact_menu = SubmenuBuilder::new(app, "互动")
+            .items(&[&eat_menu, &drink_menu, &do_menu])
+            .build()?;
         let pause = item("pause-input", "暂停键鼠响应")?;
         let context_menu = MenuBuilder::new(app)
             .text("settings", "设置…")
             .separator()
-            .items(&[&switch_character])
+            .items(&[&switch_character, &interact_menu])
             .text("visibility", "隐藏桌宠")
             .items(&[&pause])
             .text("click-through", "开启鼠标穿透")
@@ -911,6 +955,7 @@ fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
         let _ = desktop.context_menu.set(ContextMenu {
             menu: context_menu,
             switch_character,
+            exclusive_interact,
             pause,
         });
     }
@@ -927,6 +972,21 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
         "settings" => MenuAction::Settings,
         #[cfg(target_os = "linux")]
         "switch-character" => MenuAction::SwitchCharacter,
+        #[cfg(target_os = "linux")]
+        "interact-noodle" => MenuAction::Interact(PetInteraction::Noodle),
+        #[cfg(target_os = "linux")]
+        "interact-tea" => MenuAction::Interact(PetInteraction::Tea),
+        #[cfg(target_os = "linux")]
+        "interact-boba" => MenuAction::Interact(PetInteraction::Boba),
+        #[cfg(target_os = "linux")]
+        "interact-stretch" => MenuAction::Interact(PetInteraction::Stretch),
+        #[cfg(target_os = "linux")]
+        "interact-whistle" => MenuAction::Interact(PetInteraction::Whistle),
+        #[cfg(target_os = "linux")]
+        "interact-exclusive" => match desktop.file.lock().unwrap().saved.preferences.character {
+            Character::一二 => MenuAction::Interact(PetInteraction::Makeup),
+            Character::布布 => MenuAction::Interact(PetInteraction::NosePick),
+        },
         "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
         "visibility" => MenuAction::Show,
         "pause-input" if desktop.paused.load(Ordering::Relaxed) => MenuAction::Resume,
@@ -969,11 +1029,25 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PetInteraction {
+    Noodle,
+    Tea,
+    Boba,
+    Stretch,
+    Whistle,
+    Makeup,
+    NosePick,
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum MenuAction {
     Settings,
     SwitchCharacter,
+    Interact(PetInteraction),
     Hide,
     Show,
     Pause,
@@ -1025,6 +1099,9 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 });
             }
             MenuAction::SwitchCharacter => unreachable!(),
+            MenuAction::Interact(interaction) => {
+                window.emit("pet-interact", interaction)?;
+            }
             MenuAction::Hide | MenuAction::Show => {
                 set_visible(&window, &desktop, matches!(action, MenuAction::Show))?;
             }
@@ -1101,6 +1178,7 @@ pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String
 
         let mut left = point.x;
         let mut top = point.y;
+        let mut expand_left = false;
         if let Some(monitor) = window
             .monitor_from_point(left, top)?
             .or(window.current_monitor()?)
@@ -1115,20 +1193,28 @@ pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String
             let area = monitor.work_area();
             let dpi = monitor.scale_factor();
             #[cfg(windows)]
-            let (start, span, size) = (
+            let (start, span, size, root_width) = (
                 area.position.cast::<f64>(),
                 area.size.cast::<f64>(),
                 LogicalSize::new(config.width, config.height).to_physical::<f64>(dpi),
+                PET_MENU_ROOT_WIDTH * dpi,
             );
             #[cfg(target_os = "macos")]
-            let (start, span, size) = (
+            let (start, span, size, root_width) = (
                 area.position.to_logical::<f64>(dpi),
                 area.size.to_logical::<f64>(dpi),
                 LogicalSize::new(config.width, config.height),
+                PET_MENU_ROOT_WIDTH,
             );
-            left = fit_menu_axis(left, size.width, start.x, span.width);
+            (left, expand_left) =
+                place_menu_horizontal(left, size.width, root_width, start.x, span.width);
             top = fit_menu_axis(top, size.height, start.y, span.height);
         }
+        window
+            .state::<Desktop>()
+            .pet_menu_expand_left
+            .store(expand_left, Ordering::Relaxed);
+        let _ = menu.emit("pet-menu-layout", expand_left);
         #[cfg(windows)]
         menu.set_position(PhysicalPosition::new(
             left.round() as i32,
@@ -1140,6 +1226,28 @@ pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String
         menu.set_focus()
     };
     place().map_err(|e| e.to_string())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn place_menu_horizontal(
+    anchor: f64,
+    total_width: f64,
+    root_width: f64,
+    start: f64,
+    span: f64,
+) -> (f64, bool) {
+    let end = start + span;
+    if anchor + total_width <= end {
+        let left = anchor.clamp(start, (end - total_width).max(start));
+        return (left, false);
+    }
+    let preferred = if anchor + root_width <= end {
+        anchor + root_width - total_width
+    } else {
+        anchor - total_width
+    };
+    let left = preferred.clamp(start, (end - total_width).max(start));
+    (left, true)
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -1179,6 +1287,8 @@ pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String
 pub struct PetMenuState {
     paused: bool,
     character: Character,
+    #[cfg(any(windows, target_os = "macos"))]
+    expand_left: bool,
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -1187,6 +1297,8 @@ pub fn pet_menu_state(desktop: State<'_, Desktop>) -> PetMenuState {
     PetMenuState {
         paused: desktop.paused.load(Ordering::Relaxed),
         character: desktop.file.lock().unwrap().saved.preferences.character,
+        #[cfg(any(windows, target_os = "macos"))]
+        expand_left: desktop.pet_menu_expand_left.load(Ordering::Relaxed),
     }
 }
 
@@ -1346,5 +1458,18 @@ mod tests {
         assert_eq!(Character::布布.other(), Character::一二);
         let action: MenuAction = serde_json::from_str("\"switchCharacter\"").unwrap();
         assert_eq!(action, MenuAction::SwitchCharacter);
+        let interact: MenuAction = serde_json::from_str("{\"interact\":\"nosePick\"}").unwrap();
+        assert_eq!(interact, MenuAction::Interact(PetInteraction::NosePick));
+        let noodle: MenuAction = serde_json::from_str("{\"interact\":\"noodle\"}").unwrap();
+        assert_eq!(noodle, MenuAction::Interact(PetInteraction::Noodle));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn places_cascading_menu_within_horizontal_bounds() {
+        assert_eq!(place_menu_horizontal(200.0, 426.0, 180.0, 0.0, 1920.0), (200.0, false));
+        assert_eq!(place_menu_horizontal(1650.0, 426.0, 180.0, 0.0, 1920.0), (1404.0, true));
+        assert_eq!(place_menu_horizontal(1880.0, 426.0, 180.0, 0.0, 1920.0), (1454.0, true));
+        assert_eq!(place_menu_horizontal(-100.0, 426.0, 180.0, -1920.0, 1920.0), (-526.0, true));
     }
 }

@@ -6,6 +6,7 @@ import { stretchEnterMs, stretchExitPoseAt, stretchPoseAt, type StretchPose } fr
 import { whistleEnterMs, whistleExitPoseAt, whistlePoseAt, type WhistlePose } from './whistle';
 import { makeupExitPoseAt, makeupPoseAt, type MakeupPose } from './makeupMotion';
 import { nosePickExitPoseAt, nosePickPoseAt, type NosePickPose } from './nosePick';
+import { noodleEnterMs, noodleExitPoseAt, noodlePoseAt, type NoodlePose } from './noodle';
 
 type DeskIdleKind = DeskIdlePose['kind'];
 export type IdleKind = 'fishing' | DeskIdleKind;
@@ -37,6 +38,7 @@ export const deskIdleEnterMs: Record<DeskIdleKind, number> = {
   phone: phoneEnterMs,
   tea: teaEnterMs,
   boba: bobaEnterMs,
+  noodle: noodleEnterMs,
   stretch: stretchEnterMs,
   whistle: whistleEnterMs,
   makeup: 0, // 补妆按图集的帧时间推进。
@@ -121,6 +123,7 @@ export type BearIdlePose =
   | { kind: 'phone'; pose: PhonePose }
   | { kind: 'tea'; pose: TeaPose }
   | { kind: 'boba'; pose: BobaPose }
+  | { kind: 'noodle'; pose: NoodlePose }
   | { kind: 'whistle'; pose: WhistlePose }
   | { kind: 'nosePick'; pose: NosePickPose }
   | { kind: 'sleep'; pose: SleepPose };
@@ -629,6 +632,7 @@ export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, character:
   if (kind === 'phone') return { kind: 'phone', pose: phonePoseAt(elapsedMs) };
   if (kind === 'tea') return { kind: 'tea', pose: teaPoseAt(elapsedMs) };
   if (kind === 'boba') return { kind: 'boba', pose: bobaPoseAt(elapsedMs) };
+  if (kind === 'noodle') return { kind: 'noodle', pose: noodlePoseAt(elapsedMs) };
   if (kind === 'stretch') return { kind: 'stretch', pose: stretchPoseAt(character, elapsedMs) };
   if (kind === 'whistle') {
     const pose = whistlePoseAt(elapsedMs);
@@ -657,6 +661,10 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
   if (from.kind === 'boba') {
     const pose = bobaExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'boba', pose } : null;
+  }
+  if (from.kind === 'noodle') {
+    const pose = noodleExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'noodle', pose } : null;
   }
   if (from.kind === 'stretch') {
     const pose = stretchExitPoseAt(from.pose, exitElapsedMs);
