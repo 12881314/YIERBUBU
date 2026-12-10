@@ -566,7 +566,6 @@ export function drawCheekPinchFrame(
   workstation: Workstation,
   character: Character,
   pinch: CheekPinchMotion,
-  reducedMotion = false,
 ): HeadHitArea {
   const { x, y, amount, returning } = pinch;
   const hitArea: HeadHitArea = {
@@ -580,11 +579,11 @@ export function drawCheekPinchFrame(
   }
 
   const p = clamp(amount);
-  const easeAmount = reducedMotion ? p : (returning ? 1 - easeOutBack(1 - p, 1.25) : easeOutCubic(p));
+  const easeAmount = returning ? 1 - easeOutBack(1 - p, 1.25) : easeOutCubic(p);
 
   // 左脸颊为主的大幅软弹拉程（左拉可达 49 单位突出饱满脸颊，上提 31、下拽 22、右挤 12）。
-  const rawBx = (reducedMotion && Math.hypot(x, y) <= 8 ? -52 : x) * 0.5;
-  const rawBy = (reducedMotion && Math.hypot(x, y) <= 8 ? -20 : y) * 0.5;
+  const rawBx = x * 0.5;
+  const rawBy = y * 0.5;
   const pullX = (rawBx < 0 ? -49 * Math.tanh(-rawBx / 36) : 12 * Math.tanh(rawBx / 24)) * easeAmount;
   const pullY = (rawBy < 0 ? -31 * Math.tanh(-rawBy / 30) : 22 * Math.tanh(rawBy / 28)) * easeAmount;
 

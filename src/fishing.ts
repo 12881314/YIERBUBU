@@ -66,17 +66,26 @@ const smilePath = new Path2D(
   'M 105.8 109.6 C 105.4 113.4 111.8 113.4 113.2 110.1 C 114.6 113.0 121.0 112.6 120.5 108.4',
 );
 
-// 蓝色小鱼（完整鱼背、鱼腹、分叉鱼尾及鳃鳍）。
-const fishBodyPath = new Path2D(
-  'M 92.5 175.3 C 103 166 116 154 134 148.3 C 145 145.0 156 144.8 163.5 148.5 '
-  + 'C 166.5 151.0 167.0 163.5 162.0 170.0 C 155.5 178.0 142.0 186.5 124.0 188.5 '
-  + 'C 110.0 189.5 100.0 183.5 91.5 182.2 '
-  + 'C 87.5 183.5 84.5 188.5 81.5 191.8 C 79.5 193.5 77.2 191.5 77.6 188.5 '
-  + 'C 78.0 186.5 79.0 185.0 79.8 183.8 C 78.2 181.5 74.8 179.5 74.8 176.5 '
-  + 'C 74.8 173.5 78.0 172.3 83.0 172.8 C 87.0 173.2 89.5 174.5 92.5 175.3 Z',
-);
-const fishGillPath = new Path2D('M 140.5 149.5 C 139.5 158 142.5 168.5 148.5 176.5');
-const fishFinPath = new Path2D('M 137.0 170.5 C 130.5 170.5 130.5 176.5 137.0 176.5');
+// 蓝色小鱼随抚摸产生挤压回弹与鱼尾滞后拉伸（10 帧循环与拍鱼手爪同步，f=8 为交接帧）。
+interface FishPose {
+  // 鱼身受压下陷与向尾侧斜切程度（0=饱满弹起，1=峰值挤压）
+  squash: number;
+  // 鱼尾向后拉伸与微翘程度（带 1 帧弹性滞后；f=4 初压时微收）
+  tail: number;
+}
+
+const fishKeyframes: readonly FishPose[] = [
+  { squash: 0.00, tail: 0.00 }, // f=0: 高抬爪，鱼身完全饱满弹起
+  { squash: 0.00, tail: 0.00 }, // f=1: 高抬略前倾
+  { squash: 0.00, tail: 0.00 }, // f=2: 前挥落尚未压实
+  { squash: 0.08, tail: 0.00 }, // f=3: 刚接触鱼背微微受压
+  { squash: 0.30, tail: -0.15 }, // f=4: 前伸按压鱼背开始下陷，鱼尾微收蓄力
+  { squash: 0.65, tail: 0.15 }, // f=5: 贴背回抚，鱼身明显下压斜切，鱼尾开始伸展
+  { squash: 0.90, tail: 0.58 }, // f=6: 深度压抹，鱼尾显著后拉
+  { squash: 1.00, tail: 1.00 }, // f=7: 峰值挤压与鱼尾最大拉伸微翘
+  { squash: 0.65, tail: 0.60 }, // f=8: 交接帧，鱼身先回弹、鱼尾弹性滞后
+  { squash: 0.08, tail: 0.30 }, // f=9: 爪离鱼背，鱼身迅速弹回、鱼尾收拢
+];
 
 // 画面左侧扶住鱼头的小爪。
 const holdPawPath = new Path2D();
@@ -112,6 +121,12 @@ const rightFootYierPad = new Path2D(
   + 'C 171.2 183.2 170.5 187.5 170.5 196.0 L 185.5 196.0 Z',
 );
 
+type PawPts = [
+  number, number, number, number, number, number,
+  number, number, number, number, number, number,
+  number, number, number, number, number, number,
+];
+
 // 摸鱼手爪 10 帧循环关键姿（全循环 20 帧 = 2 轮 × 10 帧，f=8 为进退交接帧）。
 interface PatPose {
   // 肩部起点 (p0x, p0y)：略探出脸颊下边线呈现关节尖；cheekStep 控制前伸帧（f=2..7）肩折下方柔和折痕
@@ -119,12 +134,10 @@ interface PatPose {
   p0y: number;
   cheekStep: number;
   // 从 (p0x, p0y) 出发的三段三次贝塞尔：[c1x,c1y, c2x,c2y, p1x,p1y, c3x,c3y, c4x,c4y, p2x,p2y, c5x,c5y, c6x,c6y, p3x,p3y]
-  pts: readonly [
-    number, number, number, number, number, number,
-    number, number, number, number, number, number,
-    number, number, number, number, number, number,
-  ];
+  pts: Readonly<PawPts>;
 }
+
+const blendedPawPts: PawPts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 const patKeyframes: readonly PatPose[] = [
   // f=0: 竖直高抬小爪
@@ -232,9 +245,14 @@ function positionMirroredArtwork(ctx: CanvasRenderingContext2D, offsetY = 0): vo
   ctx.scale(-fishingScale, fishingScale);
 }
 
-function patPoseAt(elapsedMs: number): { pose: PatPose; eyeOpen: number; titleVariant: 0 | 1; underArcAlpha: number } {
-  const rawFrame = (elapsedMs / fishingFrameMs) % frameCount;
-  const f = ((rawFrame % frameCount) + frameCount) % frameCount;
+function patPoseAt(elapsedMs: number): {
+  pose: PatPose;
+  fish: FishPose;
+  eyeOpen: number;
+  titleVariant: 0 | 1;
+  underArcAlpha: number;
+} {
+  const f = (((elapsedMs / fishingFrameMs) % frameCount) + frameCount) % frameCount;
   const cyclePos = f % patCycleLength;
   const i0 = Math.floor(cyclePos);
   const i1 = (i0 + 1) % patCycleLength;
@@ -244,7 +262,15 @@ function patPoseAt(elapsedMs: number): { pose: PatPose; eyeOpen: number; titleVa
   const p0x = mix(a.p0x, b.p0x, t);
   const p0y = mix(a.p0y, b.p0y, t);
   const cheekStep = mix(a.cheekStep, b.cheekStep, t);
-  const pts = a.pts.map((v, idx) => mix(v, b.pts[idx], t)) as unknown as PatPose['pts'];
+  for (let i = 0; i < blendedPawPts.length; i++) {
+    blendedPawPts[i] = mix(a.pts[i], b.pts[i], t);
+  }
+  const fa = fishKeyframes[i0];
+  const fb = fishKeyframes[i1];
+  const fish: FishPose = {
+    squash: mix(fa.squash, fb.squash, t),
+    tail: mix(fa.tail, fb.tail, t),
+  };
 
   // 第 11–13 帧闭眼眨一下（第 12 帧完全闭成横线）。
   let eyeOpen = 1;
@@ -253,10 +279,10 @@ function patPoseAt(elapsedMs: number): { pose: PatPose; eyeOpen: number; titleVa
     eyeOpen = dist < 0.45 ? 0 : Math.min(1, (dist - 0.45) / 1.05);
   }
   const titleVariant: 0 | 1 = (Math.floor(f) % 2 === 0 ? 0 : 1);
-  // 仅在定稿 f=8 附近保留脸颊下方细圆弧，避免在抬爪帧（f=0/1/9）多出横向毛刺。
+  // 仅在交接帧 f=8 附近保留脸颊下方细圆弧，避免在抬爪帧（f=0/1/9）多出横向毛刺。
   const distTo8 = Math.min(Math.abs(cyclePos - 8), patCycleLength - Math.abs(cyclePos - 8));
   const underArcAlpha = Math.max(0, 1 - distTo8 / 0.7);
-  return { pose: { p0x, p0y, cheekStep, pts }, eyeOpen, titleVariant, underArcAlpha };
+  return { pose: { p0x, p0y, cheekStep, pts: blendedPawPts }, fish, eyeOpen, titleVariant, underArcAlpha };
 }
 
 interface EarSpec {
@@ -267,7 +293,7 @@ interface EarSpec {
   angle: number;
 }
 
-// 实测耳廓外缘：左耳 (5,32)..(44,70)，右耳 (124,16)..(162,46)
+// 双耳椭圆几何参数（240×240 原摸鱼坐标系）。
 const earSpecs: readonly EarSpec[] = [
   { cx: 24.5, cy: 51.0, rx: 19.6, ry: 18.8, angle: -0.52 },
   { cx: 142.5, cy: 34.0, rx: 19.2, ry: 17.8, angle: 0.44 },
@@ -290,23 +316,38 @@ function drawEar(ctx: CanvasRenderingContext2D, character: Character, ear: EarSp
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
-  if (character === '一二') {
-    ctx.fillStyle = ink;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    // 布布耳廓外圈 + 浅棕毛边（深棕内耳随后绘制并严格齐平于头线内侧边缘）
-    ctx.fillStyle = ink;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
+  ctx.fillStyle = ink;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (character === '布布') {
+    // 布布耳廓浅棕毛边（深棕内耳随后绘制并严格齐平于头线内侧边缘）
     ctx.fillStyle = furColors.布布;
     ctx.beginPath();
     ctx.ellipse(0, 0, rx - 3.6, ry - 3.6, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
+}
+
+function drawFishingEye(
+  ctx: CanvasRenderingContext2D,
+  ex: number,
+  ey: number,
+  tilt: number,
+  eyeOpen: number,
+): void {
+  if (eyeOpen <= 0.12) {
+    ctx.beginPath();
+    ctx.moveTo(ex - 7.2, ey + tilt);
+    ctx.lineTo(ex + 7.2, ey - tilt);
+    ctx.lineWidth = 3.8;
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 8.1, 8.1 * eyeOpen, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 function drawHead(ctx: CanvasRenderingContext2D, character: Character, eyeOpen: number): void {
@@ -367,28 +408,81 @@ function drawHead(ctx: CanvasRenderingContext2D, character: Character, eyeOpen: 
   ctx.strokeStyle = ink;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  const drawEye = (ex: number, ey: number, tilt: number) => {
-    if (eyeOpen <= 0.12) {
-      ctx.beginPath();
-      ctx.moveTo(ex - 7.2, ey + tilt);
-      ctx.lineTo(ex + 7.2, ey - tilt);
-      ctx.lineWidth = 3.8;
-      ctx.stroke();
-    } else {
-      ctx.beginPath();
-      ctx.ellipse(ex, ey, 8.1, 8.1 * eyeOpen, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  };
-  drawEye(81.0, 112.0, 1.25);
-  drawEye(144.0, 104.0, 0.35);
+  drawFishingEye(ctx, 81.0, 112.0, 1.25, eyeOpen);
+  drawFishingEye(ctx, 144.0, 104.0, 0.35, eyeOpen);
 
   ctx.lineWidth = 3.5;
   ctx.stroke(smilePath);
   ctx.restore();
 }
 
-function drawFish(ctx: CanvasRenderingContext2D): void {
+function traceFishBody(ctx: CanvasRenderingContext2D, { squash: s, tail: tl }: FishPose): void {
+  const tailRootX = 92.8 - 1.1 * tl;
+  const tailRootY = 175.0 + 0.6 * s;
+  const upperTipX = 75.8 - 2.1 * tl;
+  const upperTipLift = 0.55 * tl;
+  ctx.beginPath();
+  // 鱼尾根部 → 鱼背（受压时下陷并向尾侧微斜切，鱼吻由扶鱼爪固定）
+  ctx.moveTo(tailRootX, tailRootY);
+  ctx.bezierCurveTo(
+    103.5 - 1.0 * s, 164.5 + 2.2 * s,
+    115.5 - 1.2 * s, 151.5 + 3.0 * s,
+    134.0 - 1.0 * s, 147.4 + 2.1 * s,
+  );
+  ctx.bezierCurveTo(
+    145.5 - 0.8 * s, 144.4 + 1.4 * s,
+    156.5 - 0.3 * s, 144.2 + 0.7 * s,
+    163.5, 148.4,
+  );
+  // 鱼吻右缘（由扶鱼爪锚定不动）
+  ctx.bezierCurveTo(166.5, 151.0, 167.0, 163.5, 162.0, 170.0);
+  // 鱼腹（受压时略向外下鼓）
+  ctx.bezierCurveTo(
+    155.5, 178.0,
+    142.0 - 0.5 * s, 186.4 + 0.5 * s,
+    124.0 - 0.8 * s, 188.4 + 1.1 * s,
+  );
+  ctx.bezierCurveTo(
+    110.0 - 1.0 * s, 189.4 + 1.2 * s,
+    100.0 - 1.0 * tl, 183.5 + 0.3 * s,
+    91.8 - 1.1 * tl, 182.2,
+  );
+  // 分叉鱼尾（随滞后参数向后拉伸，上尾叶同步微上翘）
+  ctx.bezierCurveTo(
+    87.8 - 1.3 * tl, 183.5,
+    85.0 - 1.5 * tl, 188.5 + 0.2 * tl,
+    82.2 - 1.7 * tl, 191.8 + 0.2 * tl,
+  );
+  ctx.bezierCurveTo(
+    80.2 - 1.8 * tl, 193.5 + 0.2 * tl,
+    78.0 - 1.8 * tl, 191.5 + 0.2 * tl,
+    78.4 - 1.8 * tl, 188.5 + 0.1 * tl,
+  );
+  ctx.bezierCurveTo(
+    78.8 - 1.6 * tl, 186.5,
+    79.7 - 1.4 * tl, 185.0,
+    80.4 - 1.3 * tl, 183.8,
+  );
+  ctx.bezierCurveTo(
+    79.0 - 1.7 * tl, 181.5 - 0.15 * tl,
+    upperTipX, 179.5 - 0.35 * tl,
+    upperTipX, 176.5 - upperTipLift,
+  );
+  ctx.bezierCurveTo(
+    upperTipX, 173.5 - upperTipLift,
+    78.8 - 1.8 * tl, 172.3 - 0.4 * tl,
+    83.6 - 1.4 * tl, 172.8 - 0.2 * tl,
+  );
+  ctx.bezierCurveTo(
+    87.5 - 1.2 * tl, 173.2,
+    89.8 - 1.1 * tl, 174.3 + 0.3 * s,
+    tailRootX, tailRootY,
+  );
+  ctx.closePath();
+}
+
+function drawFish(ctx: CanvasRenderingContext2D, fish: FishPose): void {
+  const s = fish.squash;
   ctx.save();
   ctx.translate(0, staticArtworkOffsetY);
   ctx.fillStyle = fishBlue;
@@ -396,23 +490,45 @@ function drawFish(ctx: CanvasRenderingContext2D): void {
   ctx.lineWidth = 4.1;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.fill(fishBodyPath);
-  ctx.stroke(fishBodyPath);
+  traceFishBody(ctx, fish);
+  ctx.fill();
+  ctx.stroke();
 
+  // 鱼鳃（顶端随鱼背下沉并向尾侧斜切）
   ctx.lineWidth = 3.6;
-  ctx.stroke(fishGillPath);
-  ctx.lineWidth = 3.4;
-  ctx.stroke(fishFinPath);
+  ctx.beginPath();
+  ctx.moveTo(141.3 - 2.0 * s, 148.2 + 1.5 * s);
+  ctx.bezierCurveTo(
+    140.2 - 1.3 * s, 157.0 + 0.8 * s,
+    143.0 - 1.0 * s, 167.5 + 0.4 * s,
+    148.3 - 0.8 * s, 175.8 + 0.2 * s,
+  );
+  ctx.stroke();
 
-  // 鱼眼（深棕外圆 + 白色反光月牙）
+  // 胸鳍（随鱼身轻微左下移）
+  const fx = -0.9 * s;
+  const fy = 0.45 * s;
+  ctx.lineWidth = 3.4;
+  ctx.beginPath();
+  ctx.moveTo(137.5 + fx, 170.3 + fy);
+  ctx.bezierCurveTo(
+    131.0 + fx, 170.3 + fy,
+    131.0 + fx, 176.3 + fy,
+    137.5 + fx, 176.3 + fy,
+  );
+  ctx.stroke();
+
+  // 鱼眼（深棕外圆 + 白色反光月牙，随鱼头轻微压缩位移）
+  const eyeX = 155.1 - 0.72 * s;
+  const eyeY = 156.5 + 0.25 * s;
   ctx.fillStyle = ink;
   ctx.beginPath();
-  ctx.arc(155.0, 156.8, 6.3, 0, Math.PI * 2);
+  ctx.arc(eyeX, eyeY, 6.3, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 2.0;
   ctx.beginPath();
-  ctx.arc(155.0, 156.8, 3.4, -0.75 * Math.PI, 0.55 * Math.PI);
+  ctx.arc(eyeX, eyeY, 3.4, -0.75 * Math.PI, 0.55 * Math.PI);
   ctx.stroke();
   ctx.restore();
 }
@@ -564,7 +680,7 @@ export function drawFishingFrame(
   elapsedMs: number,
   titleOpacity: number,
 ): HeadHitArea {
-  const { pose, eyeOpen, titleVariant, underArcAlpha } = patPoseAt(elapsedMs);
+  const { pose, fish, eyeOpen, titleVariant, underArcAlpha } = patPoseAt(elapsedMs);
   ctx.save();
   positionMirroredArtwork(ctx);
   const transform = ctx.getTransform();
@@ -584,8 +700,8 @@ export function drawFishingFrame(
   drawDeskGeometry(ctx);
   drawFoot(ctx, character, rightFootFill, rightFootStroke, rightFootYierPad);
 
-  // 4. 蓝色小鱼 + 远侧扶鱼爪 + 抚摸小爪 + 画面右脚
-  drawFish(ctx);
+  // 4. 蓝色小鱼（随抚摸微形变）+ 远侧扶鱼爪 + 抚摸小爪 + 画面右脚
+  drawFish(ctx, fish);
   drawHoldPaw(ctx, character);
   drawPattingPaw(ctx, character, pose, underArcAlpha);
   drawFoot(ctx, character, leftFootFill, leftFootStroke, leftFootYierPad);
@@ -621,7 +737,7 @@ export function drawScoopingFish(ctx: CanvasRenderingContext2D, character: Chara
   ctx.save();
   clipAboveDesk(ctx);
   positionMirroredArtwork(ctx, 70 * (1 - scoop));
-  drawFish(ctx);
+  drawFish(ctx, fishKeyframes[fishingEntryFrame]);
   drawHoldPaw(ctx, character);
   drawPattingPaw(ctx, character, patKeyframes[fishingEntryFrame], 1);
   ctx.restore();

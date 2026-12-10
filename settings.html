@@ -10,6 +10,22 @@
       <h1>桌宠设置</h1>
       <form id="settings">
         <fieldset id="settings-fields" disabled>
+          <section id="update-section" aria-labelledby="update-title">
+            <h2 id="update-title">版本与更新</h2>
+            <div class="switch-row">
+              <span id="app-version">当前版本</span>
+              <button type="button" id="update-check-action">检查更新</button>
+              <span id="update-check-latest" hidden>当前已是最新版本</span>
+            </div>
+            <p id="update-message" role="status" hidden></p>
+            <label class="switch-row update-mode-row">
+              更新方式
+              <select id="update-mode">
+                <option value="manual">手动更新</option>
+                <option value="auto">自动更新</option>
+              </select>
+            </label>
+          </section>
           <section aria-labelledby="appearance-title">
             <h2 id="appearance-title">外观</h2>
             <fieldset class="choice-row">
@@ -42,7 +58,11 @@
             <div id="macos-over-fullscreen" hidden>
               <label class="switch-row">在全屏应用上方显示（隐藏程序坞图标）<input type="checkbox" name="overFullscreen"></label>
             </div>
-            <label class="switch-row">开机自启动<input type="checkbox" name="autostart"></label>
+            <label class="switch-row">开机自启动<input type="checkbox" id="autostart"></label>
+            <div id="autostart-game-mode-row" class="sub-option" hidden>
+              <label class="switch-row">以游戏模式自启动<input type="checkbox" id="autostart-game-mode"></label>
+            </div>
+            <p id="autostart-status" role="status"></p>
           </section>
           <section id="game-mode" aria-labelledby="game-mode-label" hidden>
             <div class="switch-row">
@@ -62,6 +82,15 @@
                 <option value="true">反向</option>
               </select>
             </label>
+            <label class="switch-row">
+              键盘布局
+              <select id="keyboard-layout">
+                <option value="87">87 键</option>
+                <option value="98">98 键</option>
+                <option value="104">104 键</option>
+                <option value="108">108 键</option>
+              </select>
+            </label>
             <div id="macos-input" hidden>
               <div class="switch-row">
                 <span>全局键鼠同步</span>
@@ -69,6 +98,7 @@
               </div>
               <p id="macos-input-status" role="status"></p>
             </div>
+            <p id="linux-input-status" role="status" hidden></p>
           </section>
         </fieldset>
         <p role="status" id="settings-status" hidden></p>

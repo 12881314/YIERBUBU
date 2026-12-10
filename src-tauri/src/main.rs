@@ -3,12 +3,17 @@
 use tauri::Manager;
 
 mod desktop;
+#[cfg(target_os = "linux")]
+mod linux_presentation;
 #[cfg(target_os = "macos")]
 mod dock_menu;
 #[cfg(windows)]
 mod game_mode;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
+mod windows_autostart;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod pet_input;
+mod updater;
 
 fn main() {
     #[cfg(windows)]
@@ -18,13 +23,16 @@ fn main() {
     }
 
     let builder = tauri::Builder::default()
+        .manage(updater::UpdaterManager::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_existing(app);
         }))
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ));
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(not(windows))]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        None,
+    ));
     #[cfg(windows)]
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
@@ -33,26 +41,40 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             desktop::get_pet_settings,
             desktop::set_pet_preference,
+            desktop::set_autostart,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
+            desktop::start_pet_dragging,
+            updater::check_for_updates,
+            updater::get_update_state,
+            updater::install_pending_update,
+            updater::dismiss_update,
+            updater::ignore_current_update_version,
+            #[cfg(target_os = "linux")]
+            linux_presentation::present_pet_frame,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(any(windows, target_os = "macos"))]
-            desktop::pet_menu_paused,
+            desktop::pet_menu_state,
             #[cfg(any(windows, target_os = "macos"))]
             desktop::close_pet_menu,
             #[cfg(target_os = "macos")]
             desktop::set_macos_input,
         ])
         .on_window_event(|window, event| {
+            #[cfg(any(windows, target_os = "macos"))]
             if window.label() == "pet-menu" {
                 match event {
-                    tauri::WindowEvent::CloseRequested { api, .. } => {
-                        api.prevent_close();
-                        let _ = window.hide();
+                    tauri::WindowEvent::Focused(true) => {
+                        desktop::note_pet_menu_focus(window.app_handle());
                     }
                     tauri::WindowEvent::Focused(false) => {
-                        let _ = window.hide();
+                        if desktop::should_destroy_pet_menu_on_blur(window.app_handle()) {
+                            let app = window.app_handle().clone();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                desktop::destroy_pet_menu(&app);
+                            });
+                        }
                     }
                     _ => {}
                 }
@@ -66,7 +88,7 @@ fn main() {
                     _ => {}
                 }
             }
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             if window.label() == "settings" {
                 match event {
                     tauri::WindowEvent::Focused(focused) => {
@@ -74,6 +96,19 @@ fn main() {
                     }
                     tauri::WindowEvent::Destroyed => {
                         desktop::set_settings_focus(window.app_handle(), false);
+                    }
+                    _ => {}
+                }
+            }
+            if window.label() == "update" {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        if updater::is_busy(window.app_handle()) {
+                            api.prevent_close();
+                        }
+                    }
+                    tauri::WindowEvent::Destroyed => {
+                        updater::on_update_window_destroyed(window.app_handle());
                     }
                     _ => {}
                 }
@@ -96,11 +131,17 @@ fn main() {
         }
         if matches!(event, tauri::RunEvent::Exit) {
             #[cfg(windows)]
+            desktop::shutdown_windows_topmost(app);
+            #[cfg(windows)]
             if let Some(input) = app.try_state::<pet_input::PetInput>() {
                 input.stop();
             }
             #[cfg(target_os = "macos")]
             pet_input::macos::stop();
+            #[cfg(target_os = "linux")]
+            if let Some(input) = app.try_state::<pet_input::linux::PetInput>() {
+                input.stop();
+            }
             desktop::flush_settings(app);
         }
     });

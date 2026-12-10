@@ -1,4 +1,4 @@
-name: Release Windows Installer
+name: Release Installers
 
 on:
   push:
@@ -39,7 +39,16 @@ jobs:
         run: npm ci
 
       - name: Build Windows NSIS installer
-        run: npm run tauri:build
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            npm run tauri:build -- --config src-tauri/tauri.updater.conf.json
+          } else {
+            npm run tauri:build
+          }
 
       - name: Collect installer and checksum
         shell: pwsh
@@ -50,8 +59,12 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item $nsis.FullName "release-assets/$($nsis.Name)"
+          $sig = "$($nsis.FullName).sig"
+          if (Test-Path $sig) {
+            Copy-Item $sig "release-assets/$($nsis.Name).sig"
+          }
           $hash = (Get-FileHash "release-assets/$($nsis.Name)" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $($nsis.Name)" | Set-Content -Encoding ascii "release-assets/SHA256SUMS.txt"
+          "$hash  $($nsis.Name)" | Set-Content -Encoding ascii "release-assets/SHA256SUMS-windows.txt"
           Get-ChildItem release-assets
 
       - name: Upload Windows installer artifact
@@ -60,11 +73,123 @@ jobs:
           name: yierbubu-windows-x64-nsis
           path: release-assets/*
 
+  build-macos:
+    name: Build macOS universal DMG
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable and Apple targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Only ship a universal (arm64 + x86_64) build for macOS.
+      - name: Build universal app bundle
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            npm run tauri:build -- --target universal-apple-darwin --bundles app --config src-tauri/tauri.updater.conf.json
+          else
+            npm run tauri:build -- --target universal-apple-darwin --bundles app
+          fi
+
+      - name: Verify universal binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="src-tauri/target/universal-apple-darwin/release/bundle/macos/YIERBUBU.app/Contents/MacOS/yierbubu"
+          archs="$(lipo -archs "${binary}")"
+          echo "${binary}: ${archs}"
+          for arch in x86_64 arm64; do
+            if ! grep -qw "${arch}" <<<"${archs}"; then
+              echo "::error::Universal binary is missing ${arch}"
+              exit 1
+            fi
+          done
+
+      # hdiutil occasionally fails because the volume is busy; retry once.
+      - name: Build universal DMG
+        shell: bash
+        run: |
+          npx tauri bundle --bundles dmg --target universal-apple-darwin \
+            || npx tauri bundle --bundles dmg --target universal-apple-darwin
+
+      - name: Collect DMG and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p release-assets
+          dmg_path="$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -type f -name '*_universal.dmg' | head -n 1)"
+          if [[ -z "${dmg_path}" ]]; then
+            echo "::error::Universal DMG not found under src-tauri/target/universal-apple-darwin/release/bundle/dmg/"
+            exit 1
+          fi
+
+          cp "${dmg_path}" "release-assets/$(basename "${dmg_path}")"
+          updater_tar="$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -type f -name '*.app.tar.gz' | head -n 1 || true)"
+          if [[ -n "${updater_tar}" ]]; then
+            dmg_stem="$(basename "${dmg_path}" .dmg)"
+            target_tar="release-assets/${dmg_stem}.app.tar.gz"
+            cp "${updater_tar}" "${target_tar}"
+            if [[ -f "${updater_tar}.sig" ]]; then
+              cp "${updater_tar}.sig" "${target_tar}.sig"
+            fi
+          fi
+          (
+            cd release-assets
+            shasum -a 256 *.dmg > SHA256SUMS-macos.txt
+          )
+          ls -l release-assets
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yierbubu-macos-universal-dmg
+          path: release-assets/*
+
+  publish:
+    name: Publish GitHub Release
+    needs:
+      - build-windows
+      - build-macos
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Flatten and list release assets
+        run: |
+          set -euo pipefail
+          mkdir -p final-assets
+          find release-assets -type f -exec cp {} final-assets/ \;
+          find final-assets -type f -print
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: |
-            release-assets/*-setup.exe
-            release-assets/SHA256SUMS.txt
+          files: final-assets/*

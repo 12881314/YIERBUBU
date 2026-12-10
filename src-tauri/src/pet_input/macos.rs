@@ -16,7 +16,7 @@ use objc2_core_graphics::{
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use super::PetAction;
+use super::{MouseButton, PetAction};
 use crate::desktop::Desktop;
 
 const MOUSE_INTERVAL: Duration = Duration::from_millis(16);
@@ -258,11 +258,23 @@ impl CallbackState {
                     self.flush_mouse(now);
                 }
             }
-            CGEventType::ScrollWheel
-            | CGEventType::LeftMouseDown
+            CGEventType::ScrollWheel => {
+                self.flush_mouse(Instant::now());
+            }
+            CGEventType::LeftMouseDown
             | CGEventType::RightMouseDown
             | CGEventType::OtherMouseDown => {
                 self.flush_mouse(Instant::now());
+                if let Some(button) = mouse_button(event_type, event) {
+                    PetAction::MouseButton { button, down: true }.emit(&self.app);
+                }
+            }
+            CGEventType::LeftMouseUp | CGEventType::RightMouseUp | CGEventType::OtherMouseUp => {
+                if let Some(button) = mouse_button(event_type, event) {
+                    PetAction::MouseButton { button, down: false }.emit(&self.app);
+                } else {
+                    PetAction::Activity.emit(&self.app);
+                }
             }
             _ => PetAction::Activity.emit(&self.app),
         }
@@ -316,6 +328,20 @@ impl CallbackState {
     fn reset_mouse(&self) {
         self.mouse_delta.set((0.0, 0.0));
         self.last_mouse.set(None);
+    }
+}
+
+fn mouse_button(event_type: CGEventType, event: &CGEvent) -> Option<MouseButton> {
+    match event_type {
+        CGEventType::LeftMouseDown | CGEventType::LeftMouseUp => Some(MouseButton::Left),
+        CGEventType::RightMouseDown | CGEventType::RightMouseUp => Some(MouseButton::Right),
+        CGEventType::OtherMouseDown | CGEventType::OtherMouseUp
+            if CGEvent::integer_value_field(Some(event), CGEventField::MouseEventButtonNumber)
+                == 2 =>
+        {
+            Some(MouseButton::Middle)
+        }
+        _ => None,
     }
 }
 
@@ -388,6 +414,7 @@ fn key_code(key: i64) -> Option<&'static str> {
         0x2f => "Period",
         0x30 => "Tab",
         0x31 => "Space",
+        0x32 => "Backquote",
         0x33 => "Backspace",
         0x35 => "Escape",
         0x36 => "MetaRight",
@@ -400,7 +427,48 @@ fn key_code(key: i64) -> Option<&'static str> {
         0x3d => "AltRight",
         0x3e => "ControlRight",
         0x3f => "Fn",
+        0x41 => "NumpadDecimal",
+        0x43 => "NumpadMultiply",
+        0x45 => "NumpadAdd",
+        0x47 => "NumLock",
+        0x48 => "AudioVolumeUp",
+        0x49 => "AudioVolumeDown",
+        0x4a => "AudioVolumeMute",
+        0x4b => "NumpadDivide",
         0x4c => "NumpadEnter",
+        0x4e => "NumpadSubtract",
+        0x52 => "Numpad0",
+        0x53 => "Numpad1",
+        0x54 => "Numpad2",
+        0x55 => "Numpad3",
+        0x56 => "Numpad4",
+        0x57 => "Numpad5",
+        0x58 => "Numpad6",
+        0x59 => "Numpad7",
+        0x5b => "Numpad8",
+        0x5c => "Numpad9",
+        0x60 => "F5",
+        0x61 => "F6",
+        0x62 => "F7",
+        0x63 => "F3",
+        0x64 => "F8",
+        0x65 => "F9",
+        0x67 => "F11",
+        0x69 => "PrintScreen",
+        0x6b => "ScrollLock",
+        0x6d => "F10",
+        0x6e => "ContextMenu",
+        0x6f => "F12",
+        0x71 => "Pause",
+        0x72 => "Insert",
+        0x73 => "Home",
+        0x74 => "PageUp",
+        0x75 => "Delete",
+        0x76 => "F4",
+        0x77 => "End",
+        0x78 => "F2",
+        0x79 => "PageDown",
+        0x7a => "F1",
         0x7b => "ArrowLeft",
         0x7c => "ArrowRight",
         0x7d => "ArrowDown",
